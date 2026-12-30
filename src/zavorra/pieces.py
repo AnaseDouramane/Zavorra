@@ -27,8 +27,10 @@ from zavorra.meaning import (
     is_docstring,
     meaning,
     meaning_of,
+    undefined_names,
 )
 
+_RETURN_NONE = ast.dump(ast.Return(ast.Constant(None)))
 _JUMPS = (ast.Return, ast.Raise, ast.Continue, ast.Break)
 
 
@@ -71,6 +73,7 @@ class FilePieces:
         self._old = definitions_in(file.old_source or "")
         # Lines that were not there before, not even in another form.
         self.new = self.code & file.added - _edited(file)
+        self._undefined = undefined_names(file.source)
         self._new_definitions = self._find_new_definitions()
         # Those a test could care about.
         self.judged = self.new - self._same_as_before(moved)
@@ -120,6 +123,10 @@ class FilePieces:
             return None
         return source
 
+    def leaves_undefined(self, source: str) -> bool:
+        """Whether something still uses a name that is gone, even if no test gets there."""
+        return bool(undefined_names(source) - self._undefined)
+
     def _is_gone(self, start: int, end: int, gone: set[int]) -> bool:
         return all(n in gone for n in range(start, end + 1) if n in self.code)
 
@@ -152,6 +159,9 @@ class FilePieces:
                 same.update(self._code_in(*_span(node)))
         for name, definition in definitions(self.tree.body):
             means = meaning(definition)
+            last = definition.body[-1]
+            if isinstance(last, ast.Return) and ast.dump(last) == _RETURN_NONE:
+                same |= self._code_in(*_span(last))  # there for the reader
             if means in moved or means in self._old.get(name, ()):
                 same.update(self._code_in(*_span(definition)))
             elif header_meaning(definition) in self._old.get(name, ()):

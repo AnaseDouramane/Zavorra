@@ -212,9 +212,9 @@ class Runner:
             "ZAVORRA_SPEC": str(work / "spec.json"),
         }
         command = [
-            self.python, "-m", "pytest", "-q", "-p", "zavorra_plugin", *self._flags,
-            f"--maxfail={int(stop)}", "-o", f"cache_dir={work / 'cache'}",
-            f"--basetemp={work / 'tmp'}", *self._config, *self._where(tests),
+            self.python, "-m", "pytest", "-q", "-p", "zavorra_plugin", *self._config,
+            *self._where(tests), *self._flags, f"--maxfail={int(stop)}",
+            "-o", f"cache_dir={work / 'cache'}", f"--basetemp={work / 'tmp'}",
         ]  # fmt: skip
         log = work / "log"
         with log.open("wb") as stream:

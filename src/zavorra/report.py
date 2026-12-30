@@ -5,7 +5,7 @@ from __future__ import annotations
 import difflib
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from zavorra.changes import Change
 from zavorra.pieces import FilePieces, Piece
@@ -31,7 +31,7 @@ class Finding:
     reason: str
 
 
-@dataclass(frozen=True)
+@dataclass
 class Result:
     description: str
     judged: int
@@ -41,6 +41,8 @@ class Result:
     findings: list[Finding]
     sources: dict[str, tuple[str, str]]  # file -> before, after
     encodings: dict[str, str]
+    not_judged: list[str] = field(default_factory=list)  # files that no test imports
+    left_out: list[str] = field(default_factory=list)  # tests that do not pass every time
 
     @property
     def percent(self) -> float:
@@ -122,6 +124,8 @@ def as_json(result: Result) -> str:
             "tests": result.tests,
             "runs": result.runs,
             "findings": [vars(finding) for finding in result.findings],
+            "not_judged": result.not_judged,
+            "tests_left_out": result.left_out,
         },
         indent=2,
     )

@@ -48,12 +48,19 @@ def test_files_that_no_test_imports(app, capsys):
     out, err = capsys.readouterr()
     assert "2 of 2 added lines" in out
     assert "no test imports them: setup.py\n" in err
+    main(["--json"])
+    assert json.loads(capsys.readouterr().out)["not_judged"] == ["setup.py"]
     assert "not valid Python: template/{{name}}.py, line 1" in err
 
 
 def test_plugins_and_options_the_project_turns_off(app, capsys):
     app.write("pytest.ini", "[pytest]\npythonpath = .\naddopts = -p no:xdist -p no:cov\n")
     assert found(capsys) == [("app.py", 5, 6)]
+
+
+def test_options_that_would_get_in_the_way(app, capsys):
+    app.write("test_app.py", "def test_first():\n    assert 0\n\n" + TEST)
+    assert found(capsys, "--", "-n2", "-x") == [("app.py", 5, 6)]
 
 
 def test_test_files_with_another_name(app, capsys):
@@ -68,10 +75,18 @@ def test_code_only_a_doctest_needs(app, capsys):
     assert found(capsys) == []
 
 
-def test_a_change_to_a_pytest_plugin(project, capsys):
+@pytest.mark.parametrize(
+    "setting",
+    [
+        ("conftest.py", "pytest_plugins = ['plugin']\n"),
+        ("pytest.ini", "[pytest]\npythonpath = .\naddopts = -p plugin\n"),
+    ],
+    ids=["conftest", "addopts"],
+)
+def test_a_change_to_a_pytest_plugin(project, capsys, setting):
     fixture = "import pytest\n\n\n@pytest.fixture\ndef one():\n    return 1\n"
     project.write("plugin.py", fixture)
-    project.write("conftest.py", "pytest_plugins = ['plugin']\n")
+    project.write(*setting)
     project.write("test_app.py", "def test_one(one):\n    assert one == 1\n")
     project.commit()
     project.write("plugin.py", f"{fixture}\n\ndef unused():\n    return 2\n")
@@ -190,3 +205,37 @@ def test_stopping_is_quick_and_leaves_nothing(app, tmp_path_factory, signum):
     process.send_signal(signum)
     assert process.wait(10) == 130
     assert not list(temporary.iterdir())
+
+
+def test_no_name_is_left_undefined(app, capsys):
+    # The code that uses them is old, or an annotation: no test would notice.
+    old = "\n\ndef old(x):\n    if x == 99:\n        return x\n    return x\n"
+    app.write("app.py", F + old)
+    app.commit()
+    app.write(
+        "app.py",
+        "from __future__ import annotations\n\nimport json\nfrom fractions import Fraction\n\n\n"
+        "def new(x):\n    text = json.dumps(x)\n    size = len(text)\n    return size\n\n\n"
+        + F.replace("(x)", "(x: Fraction)")
+        + old.replace("        return x\n", "        return new(x)\n"),
+    )
+    assert found(capsys) == []
+
+
+@pytest.mark.parametrize(
+    ("code", "check"),
+    [
+        ("import sys\n\nif sys.version_info >= (3, 99):\n    a = 1\nelse:\n    a = 2\n", "app.a"),
+        ("try:\n    import json\nexcept ImportError:\n    json = None\n", "app.json"),
+        ("class A:\n    __slots__: list[str] = []\n", "app.A()"),
+        (
+            "def g(x):\n    for y in x:\n        return y\n    return None\n",
+            "app.g([3]) == 3 and app.g([]) is None",
+        ),
+    ],
+    ids=["python version", "optional package", "slots", "last return"],
+)
+def test_code_that_one_run_cannot_judge(app, capsys, code, check):
+    app.write("app.py", f"unused = 1\n{code}\n\n{F}")
+    app.write("test_app.py", f"import app\n\ndef test():\n    assert app.f(1) == 1 and {check}\n")
+    assert found(capsys) == [("app.py", 1, 1)]

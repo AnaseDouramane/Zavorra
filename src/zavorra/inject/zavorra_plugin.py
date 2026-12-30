@@ -4,7 +4,6 @@ import os
 
 import pytest
 import zavorra_overlay as overlay
-from _pytest.assertion.rewrite import AssertionRewritingHook
 
 passed = set()
 not_passed = set()
@@ -13,17 +12,6 @@ missing = set()
 test_files = set()
 uncollected = False
 os.environ["ZAVORRA_PID"] = str(os.getpid())
-
-
-def _find_spec(self, name, path=None, target=None, find=AssertionRewritingHook.find_spec):
-    """pytest reads plugins and the files it is given by itself: not those that changed."""
-    found = find(self, name, path, target)
-    if found is not None and os.path.realpath(found.origin or "") in overlay.spec["files"]:
-        return None  # Python's own import is next, and gets the overlay
-    return found
-
-
-AssertionRewritingHook.find_spec = _find_spec
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -67,6 +55,8 @@ def pytest_runtest_logstart(nodeid, location):
 
 
 def pytest_runtest_logreport(report):
+    if report.outcome == "rerun":  # pytest-rerunfailures tries again, and tells how that went
+        return
     if report.when == "call" and report.passed and not hasattr(report, "wasxfail"):
         passed.add(report.nodeid)
     elif not report.passed:

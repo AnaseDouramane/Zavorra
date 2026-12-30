@@ -1,6 +1,9 @@
-# Pure Python, a pytest suite of about a minute at most, and at least a dozen commits since
-# 2025-06 signed by a coding agent. llm and datasette were on the list and were dropped,
-# before they gave a result, because their suites take several minutes.
+# Pure Python, with a pytest suite of about a minute at most.
+#
+# The first six had at least a dozen commits since 2025-06 signed by a coding agent. Some of
+# Zavorra's rules were written after reading what it said about their commits.
+# llm and datasette were on the list and were dropped, before they gave a result, because
+# their suites take several minutes.
 
 [sqlite-utils]
 url = "https://github.com/simonw/sqlite-utils"
@@ -26,3 +29,48 @@ install = ["-e", ".", "pytest", "setuptools", "duckdb", "pandas", "python-dateut
 url = "https://github.com/PyCQA/isort"
 install = ["-e", ".[colors]", "--group", "dev"]
 pytest = ["tests/unit"]
+
+# Eight more, chosen when the rules were there, to see how they do on code they were not
+# written for. They need two commits signed by an agent. watchdog, anyio and the MCP Python
+# SDK were on the list and were dropped because their suites take longer than a minute.
+
+[pluggy]
+url = "https://github.com/pytest-dev/pluggy"
+install = ["-e", ".", "--group", "testing"]
+new = true
+
+[build]
+url = "https://github.com/pypa/build"
+install = ["-e", ".[uv,virtualenv,keyring]", "--group", "test"]
+pytest = ["-m", "not network and not isolated"]
+new = true
+
+[pydantic-extra-types]
+url = "https://github.com/pydantic/pydantic-extra-types"
+install = ["-e", ".[all]", "--group", "dev"]
+new = true
+
+[cachetools]
+url = "https://github.com/tkem/cachetools"
+install = ["-e", ".", "pytest"]
+new = true
+
+[mistune]
+url = "https://github.com/lepture/mistune"
+install = ["-e", ".", "pytest"]
+new = true
+
+[marshmallow]
+url = "https://github.com/marshmallow-code/marshmallow"
+install = ["-e", ".", "--group", "tests"]
+new = true
+
+[boltons]
+url = "https://github.com/mahmoud/boltons"
+install = ["-e", ".", "pytest"]
+new = true
+
+[more-itertools]
+url = "https://github.com/more-itertools/more-itertools"
+install = ["-e", ".", "pytest"]
+new = true

@@ -104,11 +104,17 @@ def measure(name: str, spec: dict[str, list[str]], group: str, sha: str) -> dict
             return {**record, "skipped": "zavorra: " + done.stderr[-300:]}
         record["seconds"] = round(time.monotonic() - started, 1)
         record |= json.loads(done.stdout)
-        record["silent"] = "".join(x for x in done.stderr.splitlines() if "will be listed" in x)
+        record["silent"] = "".join(x for x in done.stderr.splitlines() if ": the code only" in x)
+        record["notes"] = [
+            x for x in done.stderr.splitlines() if "not judged" in x or "left out" in x
+        ]
         # A test that fails now and then gets a second chance.
         missing = before - passing(tree, python, args)
         if missing:
             missing -= passing(tree, python, args)
+        if missing:  # some have another name each time: is it there with nothing removed?
+            run("git", "checkout", "-q", "-f", sha, cwd=tree)
+            missing &= passing(tree, python, args)
         record["broken"] = sorted(missing)
         return record
     except subprocess.TimeoutExpired:

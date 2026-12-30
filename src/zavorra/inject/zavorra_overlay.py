@@ -47,10 +47,29 @@ def install():
             _watch(code, real)
         return code
 
+    def exec_module(self, module, run=SourceFileLoader.exec_module):
+        run(self, module)
+        if module.__name__ == "_pytest.assertion.rewrite":
+            _leave_to_python(module.AssertionRewritingHook)
+
     SourceFileLoader.get_code = get_code
+    SourceFileLoader.exec_module = exec_module
     if spec["record"]:
         _start()
         atexit.register(_save_child)
+
+
+def _leave_to_python(hook):
+    """pytest reads plugins, and the files it is given, by itself: not those that changed."""
+    find = hook.find_spec
+
+    def find_spec(self, name, path=None, target=None):
+        found = find(self, name, path, target)
+        if found is not None and os.path.realpath(found.origin or "") in spec["files"]:
+            return None  # Python's own import is next
+        return found
+
+    hook.find_spec = find_spec
 
 
 def _limit_memory(size):

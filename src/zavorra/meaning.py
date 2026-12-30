@@ -7,8 +7,10 @@ annotations: no test could tell them apart, so a change between them is not judg
 from __future__ import annotations
 
 import ast
+import builtins
 import contextlib
 import copy
+import symtable
 from collections import Counter
 from collections.abc import Iterable, Iterator
 
@@ -16,6 +18,7 @@ Definition = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 _LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
 _LOGGERS = {"log", "logger", "logging"}
 _FOR_IMPORTERS = {"__all__", "__version__", "__slots__", "__lazy_modules__"}
+_NO_MODULE = {"ImportError", "ModuleNotFoundError"}
 _TYPE_VARIABLES = {"TypeVar", "ParamSpec", "TypeVarTuple", "NewType"}
 
 
@@ -47,13 +50,18 @@ def is_beyond_tests(node: ast.stmt) -> bool:
         case ast.If(test=ast.Compare(left=ast.Name(id="__name__"))):
             return True
         case ast.If(test=test):
-            return _last_name(test) == "TYPE_CHECKING"
+            return _last_name(test) == "TYPE_CHECKING" or _depends_on_where(test)
+        case ast.Try(body=[ast.Import() | ast.ImportFrom(), *_], handlers=[_, *_] as handlers):
+            # What to do without an optional package: here it is installed, or it is not.
+            return all(h.type and _last_name(h.type) in _NO_MODULE for h in handlers)
         case ast.FunctionDef() | ast.AsyncFunctionDef():
             return any(_last_name(d) in {"overload", "abstractmethod"} for d in node.decorator_list)
         case ast.ClassDef(bases=bases):
             return any(_last_name(base) == "Protocol" for base in bases)
-        case ast.AnnAssign(value=value, annotation=annotation):
-            return value is None or _last_name(annotation) == "TypeAlias"
+        case ast.AnnAssign(target=target, value=value, annotation=annotation):
+            if value is None or _last_name(annotation) == "TypeAlias":
+                return True
+            return isinstance(target, ast.Name) and target.id in _FOR_IMPORTERS
         case ast.Assign(targets=targets, value=value):
             names = {t.id for t in targets if isinstance(t, ast.Name)}
             if names & _FOR_IMPORTERS:
@@ -62,6 +70,55 @@ def is_beyond_tests(node: ast.stmt) -> bool:
         case ast.ImportFrom(module="__future__"):
             return True
     return False
+
+
+def _depends_on_where(test: ast.expr) -> bool:
+    """Whether a condition asks for the Python version or the system: one run sees one side."""
+    asked = {ast.unparse(n) for n in ast.walk(test) if isinstance(n, (ast.Attribute, ast.Call))}
+    return bool(asked & {"sys.version_info", "sys.platform", "os.name", "platform.system()"})
+
+
+def undefined_names(source: str) -> set[str]:
+    """Names that are used in a source and defined nowhere in it."""
+    tree = ast.parse(source)
+    if any(isinstance(n, ast.ImportFrom) and n.names[0].name == "*" for n in ast.walk(tree)):
+        return set()
+    top = symtable.symtable(source, "", "exec")
+    used: set[str] = set()
+    defined = set(dir(builtins)) | {"__file__", "__path__", "__annotations__"}
+    tables = [top]
+    while tables:
+        table = tables.pop()
+        tables.extend(table.get_children())
+        for symbol in table.get_symbols():
+            binds = symbol.is_assigned() or symbol.is_imported() or symbol.is_namespace()
+            if binds and (table is top or symbol.is_declared_global()):
+                defined.add(symbol.get_name())
+            if symbol.is_referenced() and (table is top or symbol.is_global()):
+                used.add(symbol.get_name())
+    return (used | _in_annotations(tree)) - defined
+
+
+def _in_annotations(tree: ast.Module) -> set[str]:
+    """Names in annotations that nothing evaluates, but type checkers read."""
+    bound = {n.name for n in ast.walk(tree) if isinstance(n, (*Definition, ast.TypeVar))}
+    used: set[str] = set()
+    waiting: list[ast.AST | None] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.arg, ast.AnnAssign)):
+            waiting.append(node.annotation)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            waiting.append(node.returns)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            bound.add(node.id)
+    while waiting:
+        for node in ast.walk(waiting.pop() or ast.Pass()):
+            if isinstance(node, ast.Name):
+                used.add(node.id)
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                with contextlib.suppress(SyntaxError, ValueError):
+                    waiting.append(ast.parse(node.value, mode="eval"))
+    return used - bound
 
 
 class _Strip(ast.NodeTransformer):

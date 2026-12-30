@@ -150,8 +150,16 @@ class Search:
         if len(group) > 1:
             half = len(group) // 2
             return [group[:half], group[half:]]
-        self._refused.append(group[0])
-        return [group[0].children] if group[0].children else []
+        piece = group[0]
+        self._refused.append(piece)
+        if piece.definition and self.never_ran(piece) and self._is_used(piece):
+            return []  # something no test reaches calls it: an empty function would be worse
+        return [piece.children] if piece.children else []
+
+    def _is_used(self, piece: Piece) -> bool:
+        parts = self.files[piece.file]
+        source = parts.render([*(p for p in self.accepted if p.file is piece.file), piece])
+        return source is not None and parts.leaves_undefined(source)
 
     def _again(self) -> None:
         """What only the pieces now gone were using can go too."""
@@ -197,7 +205,7 @@ class Search:
             mine = [p for p in pieces if p.file is file]
             if mine:
                 source = parts.render(mine)
-                if source is None:
+                if source is None or parts.leaves_undefined(source):
                     return None
                 sources[file.path] = source
         return sources

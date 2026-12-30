@@ -140,6 +140,8 @@ def _judge(options: argparse.Namespace, pytest_args: list[str]) -> Result | None
                 f"{_some(sorted(search.dropped))}"
             )
         result = summarize(change, files, search, len(search.tests), runner.runs)
+        result.not_judged = names
+        result.left_out = sorted(search.dropped)
         if options.apply and result.sources:
             _apply(files, result, lambda: runner.failing({}, search.tests))
     finally:
