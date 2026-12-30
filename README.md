@@ -53,12 +53,12 @@ pydantic-settings), each judged against its parent:
 
 - **0 of 58** had a test fail once the lines were gone, with the project's own pytest and
   without Zavorra.
-- **275 of 1751** added lines (16%) could go. In 27 commits, nothing could.
+- **301 of 1757** added lines (17%) could go. In 26 commits, nothing could.
 - Most of those lines do run in the tests: coverage counts them as fine.
 
 | Commits | Number | Lines that can go | 95% interval |
 | --- | --- | --- | --- |
-| Signed by a coding agent | 28 | 23% | 11% to 36% |
+| Signed by a coding agent | 28 | 26% | 14% to 39% |
 | Not signed | 30 | 11% | 6% to 15% |
 
 The intervals overlap, so this does not show that agents are worse, and part of the gap is

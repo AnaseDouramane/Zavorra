@@ -4,9 +4,9 @@ Written by `bench/report.py` from the `.jsonl` files next to it.
 
 | Commits | Number | Added lines judged | Can go | 95% interval | Median commit |
 | --- | --- | --- | --- | --- | --- |
-| Signed by an agent | 28 | 736 | 22.6% | 11% to 36% | 7% |
+| Signed by an agent | 28 | 742 | 25.9% | 14% to 39% | 8% |
 | Not signed | 30 | 1015 | 10.7% | 6% to 15% | 2% |
-| Signed by an agent, without performance work | 24 | 654 | 16.8% | 7% to 28% | 4% |
+| Signed by an agent, without performance work | 24 | 660 | 20.6% | 10% to 32% | 7% |
 | Not signed, without performance work | 29 | 862 | 9.9% | 5% to 15% | 0% |
 
 Commits where a test failed with the lines gone: 0 of 58.
@@ -15,10 +15,10 @@ Commits left out: 1 (zavorra).
 
 | Why | Lines |
 | --- | --- |
-| tests run it, none fails without it | 139 |
+| tests run it, none fails without it | 159 |
 | no test runs it | 65 |
 | tests pass without the condition | 37 |
-| no test fails without it | 29 |
+| no test fails without it | 35 |
 | no test makes it catch anything | 5 |
 
 | Project | Commit | Signed | Judged | Can go | Tests | Seconds |
@@ -34,7 +34,7 @@ Commits left out: 1 (zavorra).
 | isort | [c652e7ea62](https://github.com/PyCQA/isort/commit/c652e7ea6248f9b767387b4d5d153fdd47eeddab) | no | 10 | 0 | 885 | 24 |
 | packaging | [154b7c8759](https://github.com/pypa/packaging/commit/154b7c8759cf9e601a43a5fbea09406fae4a19e0) | yes | 20 | 19 | 63808 | 104 |
 | packaging | [20d631af92](https://github.com/pypa/packaging/commit/20d631af92bc027d4727b893f9e32d1c0fda0a6c) | yes | 21 | 0 | 63703 | 85 |
-| packaging | [48a8a06980](https://github.com/pypa/packaging/commit/48a8a069805291186522de3eff73ea80a8ca96ad) | yes | 55 | 0 | 61513 | 155 |
+| packaging | [48a8a06980](https://github.com/pypa/packaging/commit/48a8a069805291186522de3eff73ea80a8ca96ad) | yes | 61 | 26 | 61513 | 215 |
 | packaging | [72f951fde6](https://github.com/pypa/packaging/commit/72f951fde68ca849f2ad5f2db819ba26fae7d76d) | yes | 10 | 6 | 63814 | 105 |
 | packaging | [823b44ed1f](https://github.com/pypa/packaging/commit/823b44ed1f904084a77ae3adf0ef130af6365f84) | yes | 20 | 0 | 61488 | 70 |
 | packaging | [b32ed54d81](https://github.com/pypa/packaging/commit/b32ed54d81d3986dc440d855d382e01d95309603) | yes | 31 | 31 | 63738 | 83 |
