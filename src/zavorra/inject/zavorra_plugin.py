@@ -1,0 +1,61 @@
+"""The pytest side of a run: which tests to keep, and what became of each one."""
+
+import os
+
+import pytest
+import zavorra_overlay as overlay
+
+passed = set()
+not_passed = set()
+skipped = set()
+os.environ["ZAVORRA_PID"] = str(os.getpid())
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config):
+    # Plugins that pick tests by what changed on disk, where nothing changes here.
+    for option in ("impacta", "testmon", "picked"):
+        if getattr(config.option, option, None):
+            setattr(config.option, option, False)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config, items):
+    wanted = overlay.spec["tests"]
+    if wanted is None:
+        return
+    wanted = set(wanted)
+    dropped = [item for item in items if item.nodeid not in wanted]
+    items[:] = [item for item in items if item.nodeid in wanted]
+    config.hook.pytest_deselected(items=dropped)
+    # A try stops at the first failure, so begin with the tests most likely to fail.
+    first = {nodeid: n for n, nodeid in enumerate(overlay.spec["first"])}
+    if first:
+        items.sort(key=lambda item: first.get(item.nodeid, len(first)))
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_logstart(nodeid, location):
+    overlay.start_test(nodeid)
+
+
+def pytest_runtest_logreport(report):
+    if report.when == "call" and report.passed and not hasattr(report, "wasxfail"):
+        passed.add(report.nodeid)
+    elif not report.passed:
+        if report.skipped:
+            skipped.add(report.nodeid)
+        not_passed.add(report.nodeid)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session, exitstatus):
+    extra = {
+        "passed": sorted(passed - not_passed),
+        "not_passed": sorted(not_passed),
+        "skipped": len(skipped),
+        "rootdir": str(session.config.rootpath),
+        "inifile": str(session.config.inipath or ""),
+        "memory": overlay.peak_memory(),
+    }
+    overlay.save(overlay.spec["out"], extra)

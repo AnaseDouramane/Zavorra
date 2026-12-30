@@ -1,0 +1,28 @@
+# Pure Python, a pytest suite of about a minute at most, and at least a dozen commits since
+# 2025-06 signed by a coding agent. llm and datasette were on the list and were dropped,
+# before they gave a result, because their suites take several minutes.
+
+[sqlite-utils]
+url = "https://github.com/simonw/sqlite-utils"
+install = ["-e", ".", "--group", "dev"]
+
+[packaging]
+url = "https://github.com/pypa/packaging"
+install = ["-e", ".", "--group", "test"]
+
+[tenacity]
+url = "https://github.com/jd/tenacity"
+install = ["-e", ".[test]", "trio"]
+
+[pydantic-settings]
+url = "https://github.com/pydantic/pydantic-settings"
+install = ["-e", ".[yaml,toml,azure-key-vault,aws-secrets-manager,aws-systems-manager,gcp-secret-manager]", "--group", "testing"]
+
+[sqlglot]
+url = "https://github.com/tobymao/sqlglot"
+install = ["-e", ".", "pytest", "setuptools", "duckdb", "pandas", "python-dateutil", "pytz"]
+
+[isort]
+url = "https://github.com/PyCQA/isort"
+install = ["-e", ".[colors]", "--group", "dev"]
+pytest = ["tests/unit"]

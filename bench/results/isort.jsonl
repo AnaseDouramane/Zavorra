@@ -1,0 +1,53 @@
+{"project": "isort", "group": "unsigned", "commit": "8d102a06e76841a703bf78cd272fcc226bf530c3", "skipped": "8 lines"}
+{"project": "isort", "group": "unsigned", "commit": "f12e0a23c7bf1738af8149b3e1cc64803abc19ad", "skipped": "0 lines"}
+{"project": "isort", "group": "unsigned", "commit": "91476cf10dff4c963c3efb2c92af4910fa9fd48b", "seconds": 15.3, "judged_lines": 19, "unneeded_lines": 0, "percent": 0.0, "tests": 670, "runs": 8, "findings": [], "broken": []}
+{"project": "isort", "group": "unsigned", "commit": "2b07aa52ea8cc1bcc2d773dca43a590ec4c68949", "skipped": "6 lines"}
+{"project": "isort", "group": "unsigned", "commit": "5b4633e874f42e1c35e96eedab4147b9f996d7d7", "seconds": 33.7, "judged_lines": 10, "unneeded_lines": 1, "percent": 10.0, "tests": 849, "runs": 18, "findings": [{"file": "isort/files.py", "start": 17, "end": 17, "lines": 1, "code": "if directory.is_symlink():", "kind": "if", "reason": "tests pass without the condition"}], "broken": []}
+{"project": "isort", "group": "unsigned", "commit": "c652e7ea6248f9b767387b4d5d153fdd47eeddab", "seconds": 24.0, "judged_lines": 10, "unneeded_lines": 0, "percent": 0.0, "tests": 885, "runs": 13, "findings": [], "broken": []}
+{"project": "isort", "group": "agent", "commit": "07d327519ec3d3fa54659ba52c3c0eda072c0d05", "seconds": 184.3, "judged_lines": 114, "unneeded_lines": 3, "percent": 2.6, "tests": 568, "runs": 153, "findings": [{"file": "isort/output.py", "start": 257, "end": 258, "lines": 2, "code": "if not line:", "kind": "delete", "reason": "tests run it, none fails without it"}, {"file": "isort/output.py", "start": 277, "end": 277, "lines": 1, "code": "if line_comments:", "kind": "if", "reason": "tests pass without the condition"}], "broken": []}
+{"project": "isort", "group": "agent", "commit": "b6f2dc5a2c84b4f293d41f399ed7a0c2aa994d43", "skipped": "0 lines"}
+{"project": "isort", "group": "unsigned", "commit": "a1ef8152f855e6dee3422f8b238cd74650f4a69a", "seconds": 31.5, "judged_lines": 18, "unneeded_lines": 0, "percent": 0.0, "tests": 920, "runs": 19, "findings": [], "broken": []}
+{"project": "isort", "group": "agent", "commit": "8b2a736db1babddbee58509ac54323cf2e91aa14", "seconds": 33.3, "judged_lines": 12, "unneeded_lines": 4, "percent": 33.3, "tests": 630, "runs": 19, "findings": [{"file": "isort/wrap_modes.py", "start": 374, "end": 377, "lines": 4, "code": "if interface[\"include_trailing_comma\"]:", "kind": "delete", "reason": "tests run it, none fails without it"}], "broken": []}
+{"project": "isort", "group": "agent", "commit": "52a84da3ab4b3351eb7aa00b0163365de90980c2", "skipped": "0 lines"}
+{"project": "isort", "group": "agent", "commit": "091f4146627ad31b82c92875751a8a86aba478e7", "skipped": "0 lines"}
+{"project": "isort", "group": "agent", "commit": "b5dd9dd96cec80b294b4207a58285f6daa963bb6", "skipped": "2 lines"}
+{"project": "isort", "group": "agent", "commit": "fd2514b84c5b36aed8845dcab73b2163138aa3da", "skipped": "0 lines"}
+{"project": "isort", "group": "agent", "commit": "f51b92b7b550343ab507c7daf10f0fa52c3efbb9", "skipped": "0 lines"}
+{"project": "isort", "group": "agent", "commit": "3202ce8c008c693a32218956d6610d2fc724e182", "skipped": "3 lines"}
+{"project": "isort", "group": "agent", "commit": "9ff01cded287f26ece3d01e19bb8f57df608a29f", "skipped": "3 lines"}
+{"project": "isort", "group": "agent", "commit": "074f7fe8519bbbd14e72a83576f1e8f9d86036de", "seconds": 28.2, "judged_lines": 12, "unneeded_lines": 1, "percent": 8.3, "tests": 922, "runs": 13, "findings": [{"file": "isort/settings.py", "start": 649, "end": 649, "lines": 1, "code": "self._known_patterns = compiled_patterns", "kind": "delete", "reason": "tests run it, none fails without it"}], "broken": []}
+{"project": "isort", "group": "agent", "commit": "13dc3d37616f16e4ed99887123a99454c5164a89", "skipped": "0 lines"}
+{"project": "isort", "group": "agent", "commit": "9fc2ad62d161be447bb143671bd686f5616d7826", "skipped": "0 lines"}
+{"project": "isort", "group": "unsigned", "commit": "5741a9b3959fa0af8d1757549b5b08cc2549a3cf", "seconds": 71.6, "judged_lines": 19, "unneeded_lines": 3, "percent": 15.8, "tests": 746, "runs": 39, "findings": [{"file": "isort/_parse_utils.py", "start": 212, "end": 212, "lines": 1, "code": "separator = code[len(code.rstrip()) :]", "kind": "delete", "reason": "tests run it, none fails without it"}, {"file": "isort/_parse_utils.py", "start": 213, "end": 214, "lines": 2, "code": "if separator:", "kind": "delete", "reason": "tests run it, none fails without it"}], "broken": []}
+{"project": "isort", "group": "unsigned", "commit": "d0e12ead365c46eec04b9db677ec1122d2f1d6d2", "skipped": "5 lines"}
+{"project": "isort", "group": "unsigned", "commit": "6b84f1f1474fc460bd251101375ff847d6878b20", "skipped": "8 lines"}
+{"project": "isort", "group": "unsigned", "commit": "940b5ae134f031691c0e1b830439a27d4fde614d", "skipped": "8 lines"}
+{"project": "isort", "group": "unsigned", "commit": "8dab19de0f1acd778d2f6869f80536c46299ecc4", "skipped": "4 lines"}
+{"project": "isort", "group": "unsigned", "commit": "892248dc69d51c666e21dd31d769f50343c3f908", "skipped": "0 lines"}
+{"project": "isort", "group": "unsigned", "commit": "e5faa3063bb43da620c5487f03fdf650b5e0674a", "skipped": "0 lines"}
+{"project": "isort", "group": "unsigned", "commit": "1bde3c5b19724ffa0d94062385718e56ccfab417", "skipped": "2 lines"}
+{"project": "isort", "group": "unsigned", "commit": "9175ce6eb187147d1bc1e55aa7b1ab8784b2b16b", "skipped": "0 lines"}
+{"project": "isort", "group": "unsigned", "commit": "24bc16f515fdb3bdf74a62cac0d40413eeb186fa", "skipped": "0 lines"}
+{"project": "isort", "group": "unsigned", "commit": "a514c71ed86c2216d0040c7d60e302ed76a4f7ab", "skipped": "0 lines"}
+{"project": "isort", "group": "unsigned", "commit": "f292a6060c4cfa6295bfdaeabaaa3840af8151b5", "skipped": "2 lines"}
+{"project": "isort", "group": "unsigned", "commit": "9274fcaaec6beb511eefa1e927703411ff57cd9d", "skipped": "3 lines"}
+{"project": "isort", "group": "unsigned", "commit": "b92b11d43d212aabc06f4859087bd654b086c2cc", "skipped": "0 lines"}
+{"project": "isort", "group": "unsigned", "commit": "cb179db220f169e0fe8b73ec977b7d4a06566969", "skipped": "8 lines"}
+{"project": "isort", "group": "unsigned", "commit": "b288021905f6878f603acf5d27da360827ba080c", "skipped": "0 lines"}
+{"project": "isort", "group": "unsigned", "commit": "c52f2d070ea299227f6c9231edc23d177f8dcb0b", "skipped": "0 lines"}
+{"project": "isort", "group": "unsigned", "commit": "2acb491e283dd1c60c4390ce75901d034c21fb2e", "skipped": "1 lines"}
+{"project": "isort", "group": "unsigned", "commit": "fb4aeb0f6088092376f0a6eae8f4a8e0a5937066", "skipped": "2 lines"}
+{"project": "isort", "group": "unsigned", "commit": "62df020b0b9794368fb911bc480d87fdee793d4a", "skipped": "3 lines"}
+{"project": "isort", "group": "unsigned", "commit": "ac39eb126855a00ca1108db398acfacb2f349809", "skipped": "0 lines"}
+{"project": "isort", "group": "unsigned", "commit": "637c4bb50c0141ffedb3e68508a1ca95b979d607", "skipped": "1 lines"}
+{"project": "isort", "group": "unsigned", "commit": "a6ab54c8b82205449975f64f2a50ce6c93f1d30b", "skipped": "3 lines"}
+{"project": "isort", "group": "unsigned", "commit": "b0a95b78b88bec07ea4aaac1f78b6def5a84d11e", "skipped": "3 lines"}
+{"project": "isort", "group": "unsigned", "commit": "44e4ff93b920fed89168ec7544349281db4b420d", "skipped": "1 lines"}
+{"project": "isort", "group": "unsigned", "commit": "0a25574b92bf512b102f6cdd61a71f33fc1228ec", "skipped": "0 lines"}
+{"project": "isort", "group": "unsigned", "commit": "52f5134889d345ff35afdcb86501c8221b804c70", "skipped": "0 lines"}
+{"project": "isort", "group": "unsigned", "commit": "8133fdffb32ac86bcf3d7b059a2351e83aa16005", "skipped": "2 lines"}
+{"project": "isort", "group": "unsigned", "commit": "5a6aaf54a81e59e9b125c7a5d3a34f396fb7025b", "skipped": "0 lines"}
+{"project": "isort", "group": "unsigned", "commit": "b76dc2670cd008e9ecc150a07f891979c1e69f9b", "skipped": "2 lines"}
+{"project": "isort", "group": "unsigned", "commit": "77f5bc261e11a4a2d1a8222c5a2193303c1dead7", "skipped": "2 lines"}
+{"project": "isort", "group": "unsigned", "commit": "3415efa3668f5514c57dfa4291d83021a575b56f", "skipped": "0 lines"}
+{"project": "isort", "group": "unsigned", "commit": "34e6614d2727ad6bc3bee470f9195bcf49f77fb9", "seconds": 51.7, "judged_lines": 33, "unneeded_lines": 0, "percent": 0.0, "tests": 701, "runs": 37, "findings": [], "broken": []}
