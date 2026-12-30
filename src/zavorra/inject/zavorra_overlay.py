@@ -65,13 +65,22 @@ def _limit_memory(size):
         pass  # not on this system
 
 
-def peak_memory():
+def memory_needed():
+    """A limit that the tests stay well under when all of the change is there."""
     try:
         import resource
     except ImportError:
         return 0
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return peak if sys.platform == "darwin" else peak * 1024
+    who = (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)
+    peak = max(resource.getrusage(each).ru_maxrss for each in who)
+    needed = 4 * (peak if sys.platform == "darwin" else peak * 1024)
+    try:
+        # The limit counts what is reserved as well, such as the stacks of many threads.
+        with open("/proc/self/status", encoding="ascii") as f:
+            reserved = next(int(line.split()[1]) for line in f if line.startswith("VmPeak"))
+    except (OSError, StopIteration, ValueError):
+        return needed
+    return max(needed, 2 * 1024 * reserved)
 
 
 def _start():

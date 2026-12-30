@@ -76,11 +76,18 @@ def is_test_file(name: str) -> bool:
     return any(part in {"test", "tests", "testing"} for part in path.parts[:-1])
 
 
+def _in_environment(root: Path, name: str) -> bool:
+    """Whether a file is in a virtual environment that git was not told to ignore."""
+    return any((root / folder / "pyvenv.cfg").exists() for folder in PurePosixPath(name).parents)
+
+
 def _choose_base(root: Path, base: str | None) -> tuple[str, str]:
     if base is not None:
         merge_base = _succeeds(root, "merge-base", base, "HEAD")
         if merge_base is None:
-            raise ZavorraError(f"git does not know '{base}', or it shares no history with HEAD")
+            raise ZavorraError(
+                f"git does not know '{base}', or it shares no history with HEAD{_shallow(root)}"
+            )
         return merge_base, f"since {base}"
     head = _succeeds(root, "rev-parse", "HEAD")
     if head is None:
@@ -93,8 +100,16 @@ def _choose_base(root: Path, base: str | None) -> tuple[str, str]:
             return merge_base, f"since {branch}"
     parent = _succeeds(root, "rev-parse", "HEAD^")
     if parent is None:
-        raise ZavorraError("nothing to compare: no uncommitted change and a single commit")
+        raise ZavorraError(
+            f"nothing to compare: no uncommitted change and a single commit{_shallow(root)}"
+        )
     return parent, "in the last commit"
+
+
+def _shallow(root: Path) -> str:
+    if _succeeds(root, "rev-parse", "--is-shallow-repository") != "true":
+        return ""
+    return ". This clone is shallow: get the history first (fetch-depth: 0 in GitHub Actions)"
 
 
 def decode(data: bytes) -> tuple[str, str]:
@@ -112,8 +127,8 @@ def read_change(directory: Path, base: str | None = None) -> Change:
     hunks: dict[str, list[Hunk]] = {}
     old_names: dict[str, str | None] = {}
     diff = git(
-        root, "diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--src-prefix=a/",
-        "--dst-prefix=b/", "--diff-filter=AMR", commit, "--", "*.py",
+        root, "diff", "-U0", "--inter-hunk-context=0", "-M", "--no-color", "--no-ext-diff",
+        "--src-prefix=a/", "--dst-prefix=b/", "--diff-filter=AMR", commit, "--", "*.py",
     )  # fmt: skip
     current: list[Hunk] = []
     old_name: str | None = None
@@ -155,7 +170,7 @@ def read_change(directory: Path, base: str | None = None) -> Change:
     close()
 
     for name in git(root, "ls-files", "-z", "-o", "--exclude-standard", "--", "*.py").split("\0"):
-        if name:
+        if name and not _in_environment(root, name):
             hunks[name] = []
             old_names[name] = None
 

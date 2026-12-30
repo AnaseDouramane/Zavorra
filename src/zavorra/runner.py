@@ -5,11 +5,13 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -37,6 +39,7 @@ class Baseline:
     loaded: frozenset[str]
     skipped: int = 0
     failed: int = 0
+    test_files: frozenset[str] = frozenset()  # files that pytest found tests in
     ran: dict[str, set[int]] = field(default_factory=dict)  # file -> lines that ran at all
     tests: dict[tuple[str, int], set[str]] = field(default_factory=dict)
 
@@ -67,8 +70,19 @@ class Runner:
         self._config: list[str] = []
         self._first: dict[str, None] = {}  # tests that failed a try, the latest last
         self._changed_tests: list[str] = []
+        self.blamed: set[str] = set()  # every test that made a try fail
+        self._running: set[subprocess.Popen[bytes]] = set()
+        self._stopped = False
+        self._lock = threading.Lock()
         self._temporary = Path(tempfile.mkdtemp(prefix="zavorra-"))
         self._flags = self._probe()
+
+    def stop(self) -> None:
+        """End every run, from another thread."""
+        with self._lock:
+            self._stopped = True
+            for process in self._running:
+                _kill(process)
 
     def close(self) -> None:
         shutil.rmtree(self._temporary, ignore_errors=True)
@@ -99,7 +113,14 @@ class Runner:
 
     def baseline(self, files: Iterable[Path], test_files: Iterable[Path] = ()) -> Baseline:
         started = time.monotonic()
-        result, output = self._run({os.path.realpath(f): None for f in files}, None, record=True)
+        real: dict[str, str | None] = {os.path.realpath(f): None for f in files}
+        result, output = self._run(real, None, record=True)
+        unknown = re.search(r"unrecognized arguments: (.*)", output)
+        if result is None and unknown and set(self._flags) & set(unknown[1].split()):
+            # The plugin is installed, and the project turns it off.
+            self._flags = [flag for flag in self._flags if flag not in unknown[1].split()]
+            started = time.monotonic()
+            result, output = self._run(real, None, record=True)
         seconds = time.monotonic() - started
         if result is None or not result["passed"]:
             tail = "\n".join(output.splitlines()[-25:])
@@ -107,7 +128,7 @@ class Runner:
                 f"no test passes on the change as it is, so none can judge it\n{tail}"
             )
         self._timeout = max(MIN_TIMEOUT, seconds * 4 + 1)
-        self._memory = max(MIN_MEMORY, 4 * result["memory"])
+        self._memory = max(MIN_MEMORY, result["memory"])
         self._config = ["--rootdir", result["rootdir"]]
         if result["inifile"]:
             self._config += ["-c", result["inifile"]]
@@ -124,6 +145,7 @@ class Runner:
             frozenset(result["loaded"]),
             skipped,
             len(result["not_passed"]) - skipped,
+            frozenset(result["test_files"]),
         )
         for test, hits in result["lines"]:
             for path, line in hits:
@@ -141,10 +163,22 @@ class Runner:
     ) -> frozenset[str]:
         files: dict[str, str | None] = {os.path.realpath(p): s for p, s in sources.items()}
         result, _ = self._run(files, tests, record=False, stop=stop)
-        for test in (result or {}).get("not_passed", ())[:5]:
+        if result is None:
+            return tests
+        for test in result["not_passed"][:5]:
             self._first.pop(test, None)
             self._first[test] = None
-        return tests if result is None else tests - frozenset(result["passed"])
+        if stop:
+            self.blamed.update([*result["not_passed"][:5], *result["missing"][:5]])
+        return tests - frozenset(result["passed"])
+
+    def unsteady(self, tests: frozenset[str]) -> tuple[frozenset[str], frozenset[str]]:
+        """Which of `tests` do not pass on the change as it is, and which are not even there."""
+        result, _ = self._run({}, tests, record=False)
+        if result is None:
+            return frozenset(), frozenset()
+        gone = frozenset(result["missing"])
+        return tests - frozenset(result["passed"]) - gone, gone
 
     def _run(
         self,
@@ -171,6 +205,8 @@ class Runner:
         path = os.environ.get("PYTHONPATH")
         env = {
             "PYTHONHASHSEED": "0",
+            # What Hypothesis learns from broken code is not worth keeping.
+            "HYPOTHESIS_STORAGE_DIRECTORY": str(work / "hypothesis"),
             **os.environ,
             "PYTHONPATH": str(_INJECT) + (os.pathsep + path if path else ""),
             "ZAVORRA_SPEC": str(work / "spec.json"),
@@ -182,16 +218,23 @@ class Runner:
         ]  # fmt: skip
         log = work / "log"
         with log.open("wb") as stream:
-            process = subprocess.Popen(
-                command, cwd=self.directory, env=env, stdin=subprocess.DEVNULL,
-                stdout=stream, stderr=subprocess.STDOUT, start_new_session=True,
-            )  # fmt: skip
+            with self._lock:
+                if self._stopped:
+                    raise ZavorraError("stopped")
+                process = subprocess.Popen(
+                    command, cwd=self.directory, env=env, stdin=subprocess.DEVNULL,
+                    stdout=stream, stderr=subprocess.STDOUT, start_new_session=True,
+                )  # fmt: skip
+                self._running.add(process)
             try:
                 process.wait(self._timeout)
             except BaseException as error:
                 _kill(process)
                 if not isinstance(error, subprocess.TimeoutExpired):
                     raise
+            finally:
+                with self._lock:
+                    self._running.discard(process)
         output = log.read_text(encoding="utf-8", errors="replace")
         result = None
         if out.exists():

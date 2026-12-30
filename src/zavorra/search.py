@@ -21,6 +21,13 @@ class Tests(Protocol):
 
     def failing(self, sources: dict[Path, str], tests: frozenset[str]) -> frozenset[str]: ...
 
+    def unsteady(self, tests: frozenset[str]) -> tuple[frozenset[str], frozenset[str]]: ...
+
+    def stop(self) -> None: ...
+
+    @property
+    def blamed(self) -> set[str]: ...
+
 
 class Search:
     """Groups of pieces are tried together; one that fails is split, down to single pieces.
@@ -43,6 +50,11 @@ class Search:
         self.jobs = jobs
         self.progress = progress
         self.accepted: Group = []
+        self.tests = baseline.passed  # those that have to pass at the end
+        self.dropped: frozenset[str] = frozenset()  # those that do not even pass every time
+        self._alone: frozenset[str] = frozenset()  # tests that fail when others do not run
+        self._steady: frozenset[str] = frozenset()  # tests that do pass when others do not run
+        self._compared = False
         self._always: frozenset[str] = frozenset()
         self._refused: Group = []
         self._known: dict[tuple[tuple[tuple[str, str], ...], frozenset[str]], bool] = {}
@@ -50,14 +62,44 @@ class Search:
     def run(self) -> Group:
         with ThreadPoolExecutor(self.jobs) as pool:
             self._pool = pool
-            statements = [p for f in self.files.values() for p in f.statements]
-            idle = list(self._idle(statements))
-            if idle:
-                self._settle([idle])
-            self._settle(self._chunks(self._open(statements)))
-            self._again()
-            self._confirm()
+            try:
+                self._search()
+            except BaseException:
+                pool.shutdown(wait=False, cancel_futures=True)
+                self.runner.stop()
+                raise
         return self.accepted
+
+    def _search(self) -> None:
+        statements = [p for f in self.files.values() for p in f.statements]
+        idle = list(self._idle(statements))
+        if idle:
+            self._settle([idle])
+        self._settle(self._chunks(self._open(statements)))
+        while self._learn():
+            self._refused.clear()
+            self._settle(self._chunks(self._open(statements)))
+        self._again()
+        self._confirm()
+
+    def _learn(self) -> bool:
+        """Whether tries failed because of tests that fail with all of the change there too.
+
+        Some have another name each time; others need a test that runs before them.
+        """
+        suspects = frozenset(self.runner.blamed) & self.tests - self._alone - self._steady
+        if not suspects:
+            return False
+        failing, missing = self.runner.unsteady(suspects)
+        self._steady |= suspects - failing - missing
+        self._alone |= failing
+        self._drop(missing)
+        return bool(failing or missing)
+
+    def _drop(self, tests: frozenset[str]) -> None:
+        self.dropped |= tests
+        self.tests -= tests
+        self._always -= tests
 
     def never_ran(self, piece: Piece) -> bool:
         ran = self.baseline.ran.get(os.path.realpath(piece.file.path), set())
@@ -126,22 +168,28 @@ class Search:
     def _confirm(self) -> None:
         """Run every test on the result; when some fail, find which pieces they need."""
         while self.accepted:
-            sources = self._sources(self.accepted)
-            failing = (
-                self.baseline.passed
-                if sources is None
-                else self.runner.failing(sources, self.baseline.passed)
-            )
+            failing = self._failing()
+            if failing and not self._compared:
+                self._compared = True
+                failing_anyway, missing = self.runner.unsteady(self.tests)
+                self._drop(failing_anyway | missing)
+                failing -= self.dropped
+            if failing:  # the same run again, for a test that fails now and then
+                failing &= self._failing()
             if not failing:
                 return
-            fresh = failing - self._always
-            # Nothing new to learn from: these tests fail on and off, so trust no selection.
-            self._always = self._always | fresh if fresh else self.baseline.passed
+            fresh = failing - self._always - self._alone
+            # Nothing new to learn from: trust no selection.
+            self._always = self._always | fresh if fresh else self.tests
             candidates, self.accepted = self.accepted, []
             if not fresh:
                 self._known.clear()
                 candidates = candidates[: len(candidates) // 2]
             self._settle([candidates])
+
+    def _failing(self) -> frozenset[str]:
+        sources = self._sources(self.accepted)
+        return self.tests if sources is None else self.runner.failing(sources, self.tests)
 
     def _sources(self, pieces: Group) -> dict[Path, str] | None:
         sources = {}
@@ -189,4 +237,6 @@ class Search:
                     # Enough to see that the module can still be imported.
                     found = {min(everyone or self.baseline.passed)}
             tests |= found
-        return frozenset(tests)
+        if self._always >= self.tests:
+            return self.tests
+        return frozenset(tests) & self.tests - self._alone

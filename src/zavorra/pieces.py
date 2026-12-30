@@ -99,6 +99,7 @@ class FilePieces:
                 first = block.statements[0][0]
                 line = self.file.lines[first - 1]
                 insert[first] = line[: len(line) - len(line.lstrip())] + "pass"
+                insert[first] += "\r" if line.endswith("\r") else ""
         result: list[str] = []
         for n, line in enumerate(self.file.lines, 1):
             if n in insert:
@@ -172,6 +173,8 @@ class FilePieces:
     def _block(
         self, body: list[ast.stmt], scope: tuple[int, int] | None, header: int, prefix: str
     ) -> list[Piece]:
+        if not body:  # an empty file
+            return []
         spans = [_span(node) for node in body]
         # `if x: return` shares its line with the header, which stays.
         first = self.file.lines[spans[0][0] - 1]

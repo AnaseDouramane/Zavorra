@@ -40,6 +40,7 @@ class Result:
     runs: int
     findings: list[Finding]
     sources: dict[str, tuple[str, str]]  # file -> before, after
+    encodings: dict[str, str]
 
     @property
     def percent(self) -> float:
@@ -67,7 +68,8 @@ def summarize(
                 findings.append(_finding(piece, len(lines), search))
         unneeded += len(seen)
     judged = sum(len(parts.judged) for parts in files)
-    return Result(change.description, judged, unneeded, tests, runs, findings, sources)
+    encodings = {parts.file.name: parts.file.encoding for parts in files}
+    return Result(change.description, judged, unneeded, tests, runs, findings, sources, encodings)
 
 
 def _finding(piece: Piece, lines: int, search: Search) -> Finding:
@@ -125,13 +127,16 @@ def as_json(result: Result) -> str:
     )
 
 
-def as_diff(result: Result) -> str:
+def as_diff(result: Result) -> bytes:
+    """The patch, with each file in its own encoding. Latin-1 stands for bytes here."""
     out: list[str] = []
-    for name, (before, after) in result.sources.items():
-        old, new = _lines(before), _lines(after)
+    for path, sources in result.sources.items():
+        name = path.encode().decode("latin-1")
+        encoding = result.encodings[path]
+        old, new = (_lines(s.encode(encoding).decode("latin-1")) for s in sources)
         for line in difflib.unified_diff(old, new, f"a/{name}", f"b/{name}"):
             out.append(line if line.endswith("\n") else f"{line}\n\\ No newline at end of file\n")
-    return "".join(out)
+    return "".join(out).encode("latin-1")
 
 
 def _lines(source: str) -> list[str]:

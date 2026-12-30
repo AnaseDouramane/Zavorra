@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import io
 import os
+import signal
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence, Set
 from pathlib import Path
 
 from zavorra import __version__
@@ -18,6 +20,7 @@ from zavorra.report import Result, as_diff, as_json, as_text, summarize
 from zavorra.runner import Runner, find_python
 from zavorra.search import Search
 
+SLOW = 60.0  # seconds for all the tests
 _CODES = {"bold": "1", "dim": "2"}
 
 
@@ -63,6 +66,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     options = _parser().parse_args(args)
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="replace")  # code the terminal has no letters for
+    with contextlib.suppress(ValueError):  # not in the main thread
+        signal.signal(signal.SIGTERM, _interrupt)
     try:
         result = _judge(options, pytest_args)
     except ZavorraError as error:
@@ -78,11 +83,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif options.diff:
         # As bytes: Windows would end the lines with \r\n, and git would refuse the patch.
         sys.stdout.flush()
-        sys.stdout.buffer.write(as_diff(result).encode())
+        sys.stdout.buffer.write(as_diff(result))
         sys.stdout.buffer.flush()
     else:
         print(as_text(result, _style))
     return int(options.fail_over is not None and result.percent > options.fail_over)
+
+
+def _interrupt(signum: int, frame: object) -> None:
+    raise KeyboardInterrupt
 
 
 def _judge(options: argparse.Namespace, pytest_args: list[str]) -> Result | None:
@@ -96,12 +105,19 @@ def _judge(options: argparse.Namespace, pytest_args: list[str]) -> Result | None
         judged = sum(len(parts.judged) for parts in files)
         _say(f"zavorra: {judged} lines of code added {change.description}")
         baseline = runner.baseline((parts.file.path for parts in files), change.test_files)
-        if not baseline.loaded:
+        files = [parts for parts in files if not _holds(parts, baseline.test_files)]
+        ignored = [parts for parts in files if not _holds(parts, baseline.loaded)]
+        files = [parts for parts in files if parts not in ignored]
+        if not files and not ignored:
+            return None
+        if not files:
             raise ZavorraError(
                 "the tests import none of the changed files. If the project is installed, "
                 "install it in editable mode (pip install -e .)"
             )
         _say(f"zavorra: {len(baseline.passed)} tests pass in {baseline.seconds:.1f}s")
+        if baseline.seconds > SLOW:
+            _say("zavorra: this can take long. To run only some tests: zavorra -- tests/unit")
         silent = [
             f"{count} {what}"
             for count, what in ((baseline.skipped, "skipped"), (baseline.failed, "failed"))
@@ -109,38 +125,78 @@ def _judge(options: argparse.Namespace, pytest_args: list[str]) -> Result | None
         ]
         if silent:
             _say(f"zavorra: {' and '.join(silent)}: the code only those tests need will be listed")
+        if names := [parts.file.name for parts in ignored if parts.judged]:
+            _say(f"zavorra: not judged, since no test imports them: {_some(names)}")
+        if not any(parts.judged for parts in files):
+            return None
         search = Search(
             files, baseline, runner, max(1, options.jobs), lambda n: _progress(runner.runs, n)
         )
         search.run()
         _progress_end()
-        result = summarize(change, files, search, len(baseline.passed), runner.runs)
+        if search.dropped:
+            _say(
+                f"zavorra: left out, since they do not pass every time: "
+                f"{_some(sorted(search.dropped))}"
+            )
+        result = summarize(change, files, search, len(search.tests), runner.runs)
+        if options.apply and result.sources:
+            _apply(files, result, lambda: runner.failing({}, search.tests))
     finally:
         runner.close()
-    if options.apply:
-        _apply(files, result)
     return result
+
+
+def _holds(parts: FilePieces, paths: Set[str]) -> bool:
+    return os.path.realpath(parts.file.path) in paths
+
+
+def _some(names: list[str]) -> str:
+    more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+    return ", ".join(names[:5]) + more
 
 
 def split(change: Change) -> list[FilePieces]:
     elsewhere = moved(change.before, change.after)
     files = []
+    errors = []
     for file in change.files:
         try:
             files.append(FilePieces(file, elsewhere))
-        except SyntaxError as error:
-            raise ZavorraError(f"{file.name}, line {error.lineno}: {error.msg}") from None
+        except SyntaxError as error:  # a template, for example
+            place = f"{file.name}, line {error.lineno}" if error.lineno else file.name
+            errors.append(f"{place}: {error.msg}")
+    if errors and not files:
+        raise ZavorraError(errors[0])
+    if errors:
+        _say(f"zavorra: not judged, since it is not valid Python: {_some(errors)}")
     return files
 
 
-def _apply(files: list[FilePieces], result: Result) -> None:
+def _apply(files: list[FilePieces], result: Result, failing: Callable[[], frozenset[str]]) -> None:
+    """Write the files, and put them back if the tests do not pass with what is on disk."""
+    written: list[tuple[Path, bytes, bytes]] = []
     for parts in files:
         if parts.file.name in result.sources:
-            before, after = result.sources[parts.file.name]
-            path = parts.file.path
-            if path.read_bytes() != before.encode(parts.file.encoding):
+            before, after = (s.encode(parts.file.encoding) for s in result.sources[parts.file.name])
+            if parts.file.path.read_bytes() != before:
                 raise ZavorraError(f"{parts.file.name} changed in the meantime; nothing written")
-            path.write_bytes(after.encode(parts.file.encoding))
+            written.append((parts.file.path, before, after))
+    try:
+        for path, _, after in written:
+            path.write_bytes(after)
+        broken = failing()
+        if broken:
+            broken &= failing()
+        if broken:
+            raise ZavorraError(
+                "your files are as they were: with the lines gone from the disk, "
+                f"{_some(sorted(broken))} would fail. Does it start a program that reads them?"
+            )
+    except BaseException:
+        for path, before, _ in written:
+            path.write_bytes(before)
+        raise
 
 
 def _style(kind: str, text: str) -> str:

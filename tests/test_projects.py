@@ -1,0 +1,192 @@
+"""Projects set up in ways that once gave a wrong answer, or none."""
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+
+import pytest
+
+from zavorra.cli import main
+
+F = "def f(x):\n    return x\n"
+UNUSED = f"{F}\n\ndef unused():\n    return 2\n"
+TEST = "from app import f\n\ndef test_f():\n    assert f(1) == 1\n"
+IDLE = "def f(x):\n    if x == 99:\n        return 5\n    y = 1\n    return x\n"
+
+
+@pytest.fixture
+def app(project):
+    project.write("app.py", F)
+    project.write("test_app.py", TEST)
+    project.commit()
+    project.write("app.py", UNUSED)
+    return project
+
+
+def found(capsys, *args):
+    capsys.readouterr()
+    assert main(["--json", *args]) == 0
+    findings = json.loads(capsys.readouterr().out)["findings"]
+    return [(f["file"], f["start"], f["end"]) for f in findings]
+
+
+def test_empty_files(app, capsys):
+    app.write("package/__init__.py", "")
+    app.write("package/later.py", "# nothing yet\n")
+    assert found(capsys) == [("app.py", 5, 6)]
+
+
+def test_files_that_no_test_imports(app, capsys):
+    app.write("setup.py", "from setuptools import setup\nsetup()\n")
+    app.write("template/{{name}}.py", "import {{name}}\n")
+    app.write("env/pyvenv.cfg", "")
+    app.write("env/library.py", "a = 1\n")
+    assert main([]) == 0
+    out, err = capsys.readouterr()
+    assert "2 of 2 added lines" in out
+    assert "no test imports them: setup.py\n" in err
+    assert "not valid Python: template/{{name}}.py, line 1" in err
+
+
+def test_plugins_and_options_the_project_turns_off(app, capsys):
+    app.write("pytest.ini", "[pytest]\npythonpath = .\naddopts = -p no:xdist -p no:cov\n")
+    assert found(capsys) == [("app.py", 5, 6)]
+
+
+def test_test_files_with_another_name(app, capsys):
+    app.write("pytest.ini", "[pytest]\npythonpath = .\npython_files = check_*.py\n")
+    app.write("check_app.py", TEST + "\ndef helper():\n    return 1\n")
+    assert found(capsys) == [("app.py", 5, 6)]
+
+
+def test_code_only_a_doctest_needs(app, capsys):
+    app.write("pytest.ini", "[pytest]\npythonpath = .\naddopts = --doctest-modules\n")
+    app.write("app.py", f'{F}\n\ndef g():\n    """\n    >>> g()\n    2\n    """\n    return 2\n')
+    assert found(capsys) == []
+
+
+def test_a_change_to_a_pytest_plugin(project, capsys):
+    fixture = "import pytest\n\n\n@pytest.fixture\ndef one():\n    return 1\n"
+    project.write("plugin.py", fixture)
+    project.write("conftest.py", "pytest_plugins = ['plugin']\n")
+    project.write("test_app.py", "def test_one(one):\n    assert one == 1\n")
+    project.commit()
+    project.write("plugin.py", f"{fixture}\n\ndef unused():\n    return 2\n")
+    assert found(capsys) == [("plugin.py", 9, 10)]
+
+
+@pytest.mark.parametrize(
+    ("tests", "dropped"),
+    [
+        (
+            f"{TEST}\n\nimport os, pytest\n\n"
+            "@pytest.mark.parametrize('x', [1], ids=[os.urandom(8).hex()])\n"
+            "def test_other_name(x):\n    assert f(x)\n",
+            True,
+        ),
+        (
+            "from app import f\n\nran = []\n\ndef test_first():\n    ran.append(1)\n\n"
+            "def test_second():\n    assert ran and f(1) == 1\n",
+            False,
+        ),
+    ],
+    ids=["another name each time", "needs another test"],
+)
+def test_tests_that_fail_without_a_reason(app, capsys, tests, dropped):
+    app.write("app.py", IDLE)
+    app.write("test_app.py", tests)
+    assert main([]) == 0
+    out, err = capsys.readouterr()
+    assert "3 of 3 added lines" in out
+    assert ("do not pass every time" in err) == dropped
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only there do stacks count")
+def test_many_threads_are_not_too_much_memory(app, capsys):
+    app.write("app.py", "def f(x):\n    y = 1\n    return x\n")
+    app.write(
+        "test_app.py",
+        "import threading\nfrom app import f\n\ndef test_f():\n    done = threading.Event()\n"
+        "    threads = [threading.Thread(target=done.wait) for _ in range(300)]\n"
+        "    for thread in threads:\n        thread.start()\n    done.set()\n"
+        "    assert f(1) == 1\n",
+    )
+    assert found(capsys) == [("app.py", 2, 2)]
+
+
+def test_apply_puts_back_what_a_program_reads_from_the_disk(app, capsys):
+    app.write(
+        "test_app.py",
+        "import subprocess, sys\nimport app\n\ndef test_unused():\n"
+        "    code = 'import sys; sys.path.insert(0, \".\"); import app; app.unused()'\n"
+        "    subprocess.run([sys.executable, '-I', '-c', code], check=True)\n",
+    )
+    assert main(["--apply"]) == 2
+    assert "test_app.py::test_unused would fail" in capsys.readouterr().err
+    assert app.read("app.py") == UNUSED
+
+
+def test_a_shallow_clone_says_what_to_do(app, tmp_path_factory, monkeypatch, capsys):
+    app.commit()
+    clone = tmp_path_factory.mktemp("clone")
+    app.git("clone", "-q", "--depth=1", app.root.as_uri(), str(clone))
+    monkeypatch.chdir(clone)
+    assert main([]) == 2
+    assert "fetch-depth: 0" in capsys.readouterr().err
+
+
+def test_git_set_to_join_hunks(app, capsys):
+    app.git("config", "diff.interHunkContext", "9")
+    app.write("app.py", f"a = 1\n{F}b = 1\n")
+    assert found(capsys) == [("app.py", 1, 1), ("app.py", 4, 4)]
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "latin-1"])
+def test_a_patch_in_the_encoding_of_the_file(app, encoding):
+    start = "# coding: latin-1\n" if encoding == "latin-1" else ""
+    path = app.root / "app.py"
+    path.write_bytes(f"{start}w = 'è'\n{F}".encode(encoding))
+    app.commit()
+    path.write_bytes(f"{start}unused = 1\nw = 'è'\n{F}".encode(encoding))
+    command = [sys.executable, "-m", "zavorra", "--diff"]
+    patch = subprocess.run(command, cwd=app.root, check=True, stdout=subprocess.PIPE).stdout
+    subprocess.run(["git", "apply", "-"], input=patch, cwd=app.root, check=True)
+    assert path.read_bytes() == f"{start}w = 'è'\n{F}".encode(encoding)
+
+
+def test_windows_line_ends_stay(app):
+    app.write("app.py", f"{F}\n\nclass A:\n    a = 1\n".replace("\n", "\r\n"))
+    app.write("test_app.py", f"{TEST}\ndef test_a():\n    from app import A\n    A()\n")
+    assert main(["--apply"]) == 0
+    text = (app.root / "app.py").read_bytes()
+    assert b"pass\r\n" in text and text.count(b"\n") == text.count(b"\r\n")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no such signals")
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
+def test_stopping_is_quick_and_leaves_nothing(app, tmp_path_factory, signum):
+    app.write("app.py", IDLE)
+    app.write(
+        "test_app.py",
+        "import os, time\nfrom app import f\n\ndef test_f():\n"
+        "    time.sleep(60 if os.path.exists('slow') else 0)\n    open('slow', 'w').close()\n"
+        "    assert f(1) == 1\n",
+    )
+    temporary = tmp_path_factory.mktemp("temporary")
+    process = subprocess.Popen(
+        [sys.executable, "-m", "zavorra"],
+        cwd=app.root,
+        env={**os.environ, "TMPDIR": str(temporary)},
+        stderr=subprocess.PIPE,
+    )
+    assert process.stderr
+    for line in process.stderr:
+        if b"tests pass" in line:
+            break
+    time.sleep(1)
+    process.send_signal(signum)
+    assert process.wait(10) == 130
+    assert not list(temporary.iterdir())
