@@ -53,6 +53,19 @@ def test_files_that_no_test_imports(app, capsys):
     assert "not valid Python: template/{{name}}.py, line 1" in err
 
 
+def test_json_with_nothing_to_judge(project, capsys):
+    project.write("app.py", F)
+    project.write("test_app.py", TEST)
+    project.commit()
+    project.write("app.py", F + "# only a comment\n")
+    assert found(capsys) == []
+    project.write("tasks.py", "import os\nprint(os.name)\n")
+    assert found(capsys) == []
+    main(["--json"])
+    result = json.loads(capsys.readouterr().out)
+    assert (result["judged_lines"], result["not_judged"]) == (0, ["tasks.py"])
+
+
 def test_plugins_and_options_the_project_turns_off(app, capsys):
     app.write("pytest.ini", "[pytest]\npythonpath = .\naddopts = -p no:xdist -p no:cov\n")
     assert found(capsys) == [("app.py", 5, 6)]

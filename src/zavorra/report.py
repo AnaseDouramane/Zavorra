@@ -34,13 +34,13 @@ class Finding:
 @dataclass
 class Result:
     description: str
-    judged: int
-    unneeded: int
-    tests: int
-    runs: int
-    findings: list[Finding]
-    sources: dict[str, tuple[str, str]]  # file -> before, after
-    encodings: dict[str, str]
+    judged: int = 0
+    unneeded: int = 0
+    tests: int = 0
+    runs: int = 0
+    findings: list[Finding] = field(default_factory=list)
+    sources: dict[str, tuple[str, str]] = field(default_factory=dict)  # file -> before, after
+    encodings: dict[str, str] = field(default_factory=dict)
     not_judged: list[str] = field(default_factory=list)  # files that no test imports
     left_out: list[str] = field(default_factory=list)  # tests that do not pass every time
 

@@ -75,11 +75,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     except KeyboardInterrupt:
         return 130
-    if result is None:
-        print("zavorra: this change adds no Python code to judge", file=sys.stderr)
-        return 0
-    if options.json:
+    if options.json:  # also with nothing judged: who reads it expects JSON
         print(as_json(result))
+    elif not result.judged:
+        _say("zavorra: this change adds no Python code to judge")
     elif options.diff:
         # As bytes: Windows would end the lines with \r\n, and git would refuse the patch.
         sys.stdout.flush()
@@ -94,12 +93,13 @@ def _interrupt(signum: int, frame: object) -> None:
     raise KeyboardInterrupt
 
 
-def _judge(options: argparse.Namespace, pytest_args: list[str]) -> Result | None:
+def _judge(options: argparse.Namespace, pytest_args: list[str]) -> Result:
     directory = Path.cwd()
     change = read_change(directory, options.base)
     files = split(change)
+    nothing = Result(change.description)
     if not any(parts.judged for parts in files):
-        return None
+        return nothing
     runner = Runner(directory, options.python or find_python(directory, change.root), pytest_args)
     try:
         judged = sum(len(parts.judged) for parts in files)
@@ -109,7 +109,7 @@ def _judge(options: argparse.Namespace, pytest_args: list[str]) -> Result | None
         ignored = [parts for parts in files if not _holds(parts, baseline.loaded)]
         files = [parts for parts in files if parts not in ignored]
         if not files and not ignored:
-            return None
+            return nothing
         if not files:
             raise ZavorraError(
                 "the tests import none of the changed files. If the project is installed, "
@@ -128,7 +128,8 @@ def _judge(options: argparse.Namespace, pytest_args: list[str]) -> Result | None
         if names := [parts.file.name for parts in ignored if parts.judged]:
             _say(f"zavorra: not judged, since no test imports them: {_some(names)}")
         if not any(parts.judged for parts in files):
-            return None
+            nothing.not_judged = names
+            return nothing
         search = Search(
             files, baseline, runner, max(1, options.jobs), lambda n: _progress(runner.runs, n)
         )

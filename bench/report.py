@@ -64,6 +64,8 @@ def main() -> None:
         (f"{name}, without performance work", [r for r in records if not is_performance(r)])
         for name, records in rows
     ]
+    rows.append(("Without commits where a test failed before", [r for r in everything if not (
+        re.search(r"\d+ failed", r["silent"]))]))  # fmt: skip
     new = {name for name, spec in projects.items() if spec.get("new")}
     rows += [
         ("Projects some rules were written on", [r for r in everything if r["project"] not in new]),

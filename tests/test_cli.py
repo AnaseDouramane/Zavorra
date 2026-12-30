@@ -223,8 +223,7 @@ def test_pytest_arguments(changed, capsys):
 
 def judged(capsys):
     main(["--json"])
-    out = capsys.readouterr().out
-    return json.loads(out)["judged_lines"] if out else 0
+    return json.loads(capsys.readouterr().out)["judged_lines"]
 
 
 def test_annotations_are_not_judged(project, capsys):

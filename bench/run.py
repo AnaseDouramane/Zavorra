@@ -48,8 +48,8 @@ def run(*command: str | Path, cwd: Path, timeout: float = 900) -> subprocess.Com
 
 def commits(repository: Path) -> dict[str, list[str]]:
     log = run(
-        "git", "log", "--no-merges", f"--since={SINCE}", "--format=%x01%H%x02%B%x02",
-        "--name-only", cwd=repository,
+        "git", "log", "--no-merges", "--min-parents=1", f"--since={SINCE}",
+        "--format=%x01%H%x02%B%x02", "--name-only", cwd=repository,
     ).stdout  # fmt: skip
     groups: dict[str, list[str]] = {"agent": [], "unsigned": []}
     for entry in log.split("\x01")[1:]:
@@ -163,8 +163,9 @@ def main() -> None:
             random.Random(f"zavorra {name} {group}").shuffle(shas)
             jobs.append((name, projects[name], group, shas, options.per_group))
     with ThreadPoolExecutor(options.parallel) as pool:
-        for future in [pool.submit(sample, *job) for job in jobs]:
-            future.result()
+        futures = [pool.submit(sample, *job) for job in jobs]
+    if errors := [error for future in futures if (error := future.exception())]:
+        raise BaseExceptionGroup("some commits could not be measured", errors)
 
 
 if __name__ == "__main__":
