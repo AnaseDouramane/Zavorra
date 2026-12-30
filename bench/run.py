@@ -104,6 +104,8 @@ def measure(name: str, spec: dict[str, list[str]], group: str, sha: str) -> dict
             return {**record, "skipped": "zavorra: " + done.stderr[-300:]}
         record["seconds"] = round(time.monotonic() - started, 1)
         record |= json.loads(done.stdout)
+        if not record["judged_lines"]:  # no test imports the files
+            return {"project": name, "group": group, "commit": sha, "skipped": "0 lines"}
         record["silent"] = "".join(x for x in done.stderr.splitlines() if ": the code only" in x)
         record["notes"] = [
             x for x in done.stderr.splitlines() if "not judged" in x or "left out" in x

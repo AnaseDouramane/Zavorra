@@ -14,8 +14,11 @@ anything real, run Zavorra in a container.
 - Python 3.12 or later, pytest and git only.
 - It runs the whole suite at least twice, three times with `--apply`, and parts of it many
   times: about once for each new line that has to stay, when each has its own test. A change of
-  hundreds of lines with a slow suite can take an hour. Choose the tests that matter:
+  hundreds of lines with a slow suite can take an hour, and a whole library given as one
+  change (1200 lines, a suite of one second) takes more than 25 minutes. Choose the tests that matter:
   `zavorra -- tests/unit`.
+- A run you stop gives no result, not even the lines found so far. Your files stay as they
+  were.
 - A test that fails now and then can make Zavorra keep a line it could have dropped.
 - Tests run at the same time in one folder. Tests that share a file or a port can disturb
   each other; that makes Zavorra keep a line it could have dropped, never the reverse. Use

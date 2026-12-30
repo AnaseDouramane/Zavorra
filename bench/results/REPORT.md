@@ -5,21 +5,21 @@ Written by `bench/report.py` from the `.jsonl` files next to it.
 | Commits | Number | Added lines judged | Can go | 95% interval | Median commit |
 | --- | --- | --- | --- | --- | --- |
 | Signed by an agent | 38 | 994 | 22.4% | 13% to 33% | 8% |
-| Not signed | 53 | 1817 | 16.2% | 12% to 21% | 11% |
+| Not signed | 57 | 1904 | 15.7% | 11% to 20% | 10% |
 | Signed by an agent, without performance work | 32 | 884 | 18.2% | 9% to 28% | 7% |
-| Not signed, without performance work | 50 | 1360 | 15.8% | 10% to 22% | 10% |
-| Without commits where a test failed before | 78 | 2394 | 20.2% | 15% to 25% | 11% |
+| Not signed, without performance work | 54 | 1447 | 15.2% | 10% to 21% | 8% |
+| Without commits where a test failed before | 79 | 2418 | 20.0% | 15% to 25% | 10% |
 | Projects some rules were written on | 58 | 1752 | 17.0% | 11% to 24% | 6% |
-| New projects | 33 | 1059 | 20.7% | 14% to 29% | 17% |
+| New projects | 37 | 1146 | 19.5% | 14% to 26% | 12% |
 
-Commits where a test failed with the lines gone: 0 of 91.
-Median time: 47s, 21 test runs. Longest: 24 min.
-Commits left out: 1 (zavorra).
+Commits where a test failed with the lines gone: 0 of 95.
+Median time: 54s, 21 test runs. Longest: 24 min.
+Commits left out: 2 (zavorra).
 
 | Why | Lines |
 | --- | --- |
-| tests run it, none fails without it | 245 |
-| no test runs it | 105 |
+| tests run it, none fails without it | 249 |
+| no test runs it | 106 |
 | tests pass without the condition | 78 |
 | no test fails without it | 74 |
 | no test makes it catch anything | 15 |
@@ -33,6 +33,9 @@ Commits left out: 1 (zavorra).
 | boltons | [b5c495bec2](https://github.com/mahmoud/boltons/commit/b5c495bec206741ec25cd82ecc869e0b59bb0d10) | no | 11 | 1 | 468 | 14 |
 | build | [1904c7768d](https://github.com/pypa/build/commit/1904c7768d7591f40e5bf95014f9c383fc9d524d) | yes | 12 | 1 | 213 | 266 |
 | build | [820d4e5638](https://github.com/pypa/build/commit/820d4e5638eda9aa744528ab6b9a0e4be98d7d41) | yes | 10 | 4 | 270 | 197 |
+| build | [48a62585c2](https://github.com/pypa/build/commit/48a62585c2ff3c81281fa82d7ba52f57e422e6a4) | no | 14 | 0 | 212 | 54 |
+| build | [9ac8718f5f](https://github.com/pypa/build/commit/9ac8718f5ffaeba3660b02158822047c580b194e) | no | 32 | 4 | 226 | 453 |
+| build | [f9e81b309b](https://github.com/pypa/build/commit/f9e81b309bd1d64ba73dcb2be27ec7151b2e8ca7) | no | 17 | 1 | 221 | 173 |
 | cachetools | [01eba78f12](https://github.com/tkem/cachetools/commit/01eba78f12fd6d1ca598ae8de60405f0e28bc305) | yes | 73 | 0 | 462 | 167 |
 | cachetools | [81d80e52d7](https://github.com/tkem/cachetools/commit/81d80e52d701a9a9b1129b7d01e3ce5fe69d07f6) | yes | 18 | 3 | 408 | 10 |
 | cachetools | [ec33a65aba](https://github.com/tkem/cachetools/commit/ec33a65abac52f1e04a3946274b3ccbfcd819f0b) | yes | 18 | 0 | 498 | 13 |
@@ -49,6 +52,7 @@ Commits left out: 1 (zavorra).
 | isort | [91476cf10d](https://github.com/PyCQA/isort/commit/91476cf10dff4c963c3efb2c92af4910fa9fd48b) | no | 19 | 0 | 670 | 16 |
 | isort | [a1ef8152f8](https://github.com/PyCQA/isort/commit/a1ef8152f855e6dee3422f8b238cd74650f4a69a) | no | 18 | 0 | 920 | 29 |
 | isort | [c652e7ea62](https://github.com/PyCQA/isort/commit/c652e7ea6248f9b767387b4d5d153fdd47eeddab) | no | 10 | 0 | 885 | 28 |
+| marshmallow | [256f0aabbc](https://github.com/marshmallow-code/marshmallow/commit/256f0aabbc18232219e33854999372cfe1643f52) | no | 24 | 0 | 1176 | 29 |
 | marshmallow | [c1e727e16b](https://github.com/marshmallow-code/marshmallow/commit/c1e727e16bed9851c6e77dde0119ee2d4f1ba08d) | no | 10 | 0 | 1157 | 3 |
 | mistune | [2b04d7ba34](https://github.com/lepture/mistune/commit/2b04d7ba341c16ac78fe82d3076bdd5c3de87c69) | no | 14 | 0 | 1070 | 12 |
 | mistune | [4a382986bf](https://github.com/lepture/mistune/commit/4a382986bf6ea948d2bed9ac433d493019f3299e) | no | 16 | 6 | 1178 | 13 |

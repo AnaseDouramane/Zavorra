@@ -7,3 +7,37 @@
 {"project": "build", "group": "agent", "commit": "501d36e68eeded370fed12140f9e42902625210d", "skipped": "0 lines"}
 {"project": "build", "group": "agent", "commit": "272db6ce3474299b763674550ba0075954177ed3", "skipped": "8 lines"}
 {"project": "build", "group": "agent", "commit": "776f702f84787525df62a5473dd13d4e2f45b977", "skipped": "3 lines"}
+{"project": "build", "group": "unsigned", "commit": "358c7a7db9875859c171bfad7d13b82cfae35d45", "skipped": "0 lines"}
+{"project": "build", "group": "unsigned", "commit": "c44c143876042ac6e1212a31684a3adca19beda4", "skipped": "5 lines"}
+{"project": "build", "group": "unsigned", "commit": "3596ade60c65576cdb102306f7b8f4cb516a7e59", "skipped": "1 lines"}
+{"project": "build", "group": "unsigned", "commit": "5d8fb9a787591df7a64b399e3901c0600898f8e8", "skipped": "4 lines"}
+{"project": "build", "group": "unsigned", "commit": "832f489a6df4f9e2aad29d279acfcf00437f1eef", "skipped": "2 lines"}
+{"project": "build", "group": "unsigned", "commit": "d32859f0a174b6911526441fa5ebf541551868b8", "skipped": "0 lines"}
+{"project": "build", "group": "unsigned", "commit": "6d8039a4503caa2327657eb288c6ce01dabc3eb7", "skipped": "0 lines"}
+{"project": "build", "group": "unsigned", "commit": "f1fccc1182b6a2cc1ed263c917d2020e7abc62ae", "skipped": "3 lines"}
+{"project": "build", "group": "unsigned", "commit": "aaba1938dd5f0f0bbed84bb383c2a06a226d6733", "skipped": "0 lines"}
+{"project": "build", "group": "unsigned", "commit": "ce245aa928e356704c8e246fec15f496247357b9", "skipped": "0 lines"}
+{"project": "build", "group": "unsigned", "commit": "d9d19b321b15a873dcb9c51d6a4da3b6ef894b2e", "skipped": "1 lines"}
+{"project": "build", "group": "unsigned", "commit": "f9e81b309bd1d64ba73dcb2be27ec7151b2e8ca7", "seconds": 173.3, "judged_lines": 17, "unneeded_lines": 1, "percent": 5.9, "tests": 221, "runs": 14, "findings": [{"file": "src/build/__main__.py", "start": 737, "end": 737, "lines": 1, "code": "os.makedirs(root, exist_ok=True)", "kind": "delete", "reason": "tests run it, none fails without it"}], "not_judged": [], "tests_left_out": [], "silent": "zavorra: 3 skipped and 1 failed: the code only those tests need will be listed", "notes": [], "broken": []}
+{"project": "build", "group": "unsigned", "commit": "c1454fd30db0e733a65cdc1a927a99525e8e027e", "skipped": "0 lines"}
+{"project": "build", "group": "unsigned", "commit": "079ffb4164fe98e08a4b4ff8c8ffbe00f17dfc8e", "skipped": "3 lines"}
+{"project": "build", "group": "unsigned", "commit": "62bb0d61e01343236afdb4f629b068346c1d645c", "skipped": "2 lines"}
+{"project": "build", "group": "unsigned", "commit": "b1c53f93c2844ba9179994328d6e6bf6e9fd069c", "skipped": "3 lines"}
+{"project": "build", "group": "unsigned", "commit": "75f1ec560c812fb3d35a6a0abdaa16386c3a52e6", "skipped": "0 lines"}
+{"project": "build", "group": "unsigned", "commit": "c27fe68f3b65cc17c62abdf5bfc9565fa83c4690", "skipped": "9 lines"}
+{"project": "build", "group": "unsigned", "commit": "3e7a445aa369cf793fb31fd59fda0bb738c2e122", "skipped": "0 lines"}
+{"project": "build", "group": "unsigned", "commit": "945628172dc8887cc12b18ba7403f20b7c4de8fb", "skipped": "1 lines"}
+{"project": "build", "group": "unsigned", "commit": "aa4e776f07f07539b8d3d21b3dfa80e4c450ec4a", "skipped": "0 lines"}
+{"project": "build", "group": "unsigned", "commit": "4348292f7a8d010be2f1b689696bf9608ddf7885", "skipped": "0 lines"}
+{"project": "build", "group": "unsigned", "commit": "759455d5821a1a42b13a29565fd4e3f6ac2b3b35", "skipped": "1 lines"}
+{"project": "build", "group": "unsigned", "commit": "43e283e65c09bf1aed00147dd177577b4a813fcb", "skipped": "0 lines"}
+{"project": "build", "group": "unsigned", "commit": "43c337a6bf55cbf2737bf938f3968be46ebc48b7", "skipped": "9 lines"}
+{"project": "build", "group": "unsigned", "commit": "9ac8718f5ffaeba3660b02158822047c580b194e", "seconds": 452.6, "judged_lines": 32, "unneeded_lines": 4, "percent": 12.5, "tests": 226, "runs": 35, "findings": [{"file": "src/build/__main__.py", "start": 147, "end": 147, "lines": 1, "code": "return", "kind": "delete", "reason": "no test runs it"}, {"file": "src/build/__main__.py", "start": 158, "end": 158, "lines": 1, "code": "emit(message, indent='  ')", "kind": "delete", "reason": "tests run it, none fails without it"}, {"file": "src/build/env.py", "start": 217, "end": 217, "lines": 1, "code": "return None", "kind": "delete", "reason": "tests run it, none fails without it"}, {"file": "src/build/env.py", "start": 334, "end": 334, "lines": 1, "code": "self.purelib = str(result.creator.purelib)", "kind": "delete", "reason": "tests run it, none fails without it"}], "not_judged": [], "tests_left_out": [], "silent": "zavorra: 3 skipped and 1 failed: the code only those tests need will be listed", "notes": [], "broken": []}
+{"project": "build", "group": "unsigned", "commit": "b3dc114be71c6823f6892d933b7ddee7c391ce45", "skipped": "0 lines"}
+{"project": "build", "group": "unsigned", "commit": "cfeb0a97d4e31d783d1c31668b00e1fce859f7d2", "skipped": "1 lines"}
+{"project": "build", "group": "unsigned", "commit": "99da3b1ac29cadd9c7c8bf389a93771ca5e881d3", "skipped": "2 lines"}
+{"project": "build", "group": "unsigned", "commit": "cd56622ee63b97c272941a286f4e8d96919cfc4f", "skipped": "6 lines"}
+{"project": "build", "group": "unsigned", "commit": "2e883c651721bc8e5cf1ea9a2540a80d676aaaf3", "skipped": "6 lines"}
+{"project": "build", "group": "unsigned", "commit": "e7cb0927c0e77e6e4f11a8f1b4fc030010defef8", "skipped": "zavorra: ts/test_env.py::test_venv_creation: duplicate parametrization of 'has_virtualenv'\n=========================== short test summary info ============================\nERROR tests/test_env.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n63 deselected, 1 error in 0.18s\n"}
+{"project": "build", "group": "unsigned", "commit": "4ce7c3f4dd74e7609a3583a475edc2b24dd15e6d", "skipped": "2 lines"}
+{"project": "build", "group": "unsigned", "commit": "48a62585c2ff3c81281fa82d7ba52f57e422e6a4", "seconds": 54.3, "judged_lines": 14, "unneeded_lines": 0, "percent": 0.0, "tests": 212, "runs": 16, "findings": [], "not_judged": [], "tests_left_out": [], "silent": "zavorra: 3 skipped and 1 failed: the code only those tests need will be listed", "notes": [], "broken": []}

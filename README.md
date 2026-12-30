@@ -48,23 +48,23 @@ zavorra -- tests/unit     # arguments after -- go to pytest
 
 ## On real commits
 
-91 commits from 14 open source projects (packaging, sqlglot, isort, marshmallow, pluggy and
+95 commits from 14 open source projects (packaging, sqlglot, isort, marshmallow, pluggy and
 others), each judged against its parent. Eight of the projects were added at the end, to see
 how it does on code it was not written for:
 
-- **0 of 91** had a test fail once the lines were gone, with the project's own pytest and
+- **0 of 95** had a test fail once the lines were gone, with the project's own pytest and
   without Zavorra.
-- **517 of 2811** added lines (18%) could go. In 35 commits, nothing could.
+- **522 of 2898** added lines (18%) could go. In 37 commits, nothing could.
 - Most of those lines do run in the tests: coverage counts them as fine.
 
 | Commits | Number | Lines that can go | 95% interval |
 | --- | --- | --- | --- |
 | Signed by a coding agent | 38 | 22% | 13% to 33% |
-| Not signed | 53 | 16% | 12% to 21% |
+| Not signed | 57 | 16% | 11% to 20% |
 
 This does not show that agents are worse: the intervals overlap, and without performance
-work, which no test is meant to notice, it is 18% and 16%. Half of the commits took less than
-50 seconds; the slowest, with 286 lines to judge, took 24 minutes.
+work, which no test is meant to notice, it is 18% and 15%. Half of the commits took less than
+a minute; the slowest, with 286 lines to judge, took 24 minutes.
 [Method](https://github.com/AnaseDouramane/Zavorra/blob/main/bench/README.md) ·
 [Every commit](https://github.com/AnaseDouramane/Zavorra/blob/main/bench/results/REPORT.md)
 

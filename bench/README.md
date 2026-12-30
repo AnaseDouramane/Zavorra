@@ -35,7 +35,7 @@ uv run python bench/report.py    # writes results/REPORT.md
   were written after reading false alarms on commits of the first six projects. The report
   has the projects marked `new` in a row of their own: they were chosen when the rules were
   there, but a few bugs were fixed after a first, partial run on them.
-- The numbers are from commit `1a63356`. Later fixes change messages and output, not which
+- The numbers are from commit `1a63356`, and `256b457` for the last four. Later fixes change messages and output, not which
   lines are listed.
 - Only the tests in the repository count. sqlglot keeps some of its own in another one, and
   half of commit `54e1455fd7` is listed for that reason.
