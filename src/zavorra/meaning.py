@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import copy
+from collections import Counter
 from collections.abc import Iterable, Iterator
 
 Definition = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
@@ -133,4 +134,18 @@ def definitions_in(source: str) -> dict[str, set[str]]:
     with contextlib.suppress(SyntaxError, ValueError):
         for name, node in definitions(ast.parse(source).body):
             found.setdefault(name, set()).update((meaning(node), header_meaning(node)))
+    return found
+
+
+def moved(before: Iterable[str], after: Iterable[str]) -> set[str]:
+    """The definitions that are somewhere else or have another name now, but no more copies."""
+    old, new = _count(before), _count(after)
+    return {means for means, copies in old.items() if new[means] <= copies}
+
+
+def _count(sources: Iterable[str]) -> Counter[str]:
+    found: Counter[str] = Counter()
+    for source in sources:
+        with contextlib.suppress(SyntaxError, ValueError):
+            found.update(meaning(node) for _, node in definitions(ast.parse(source).body))
     return found

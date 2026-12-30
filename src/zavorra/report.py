@@ -128,9 +128,14 @@ def as_json(result: Result) -> str:
 def as_diff(result: Result) -> str:
     out: list[str] = []
     for name, (before, after) in result.sources.items():
-        for line in difflib.unified_diff(
-            before.splitlines(keepends=True), after.splitlines(keepends=True),
-            f"a/{name}", f"b/{name}",
-        ):  # fmt: skip
+        old, new = _lines(before), _lines(after)
+        for line in difflib.unified_diff(old, new, f"a/{name}", f"b/{name}"):
             out.append(line if line.endswith("\n") else f"{line}\n\\ No newline at end of file\n")
     return "".join(out)
+
+
+def _lines(source: str) -> list[str]:
+    """The lines as git sees them: `splitlines` also ends one at a form feed."""
+    lines = [line + "\n" for line in source.split("\n")]
+    lines[-1] = lines[-1][:-1]
+    return lines if lines[-1] else lines[:-1]

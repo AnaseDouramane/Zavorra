@@ -48,7 +48,9 @@ class Change:
     description: str
     files: list[ChangedFile]
     test_files: list[Path] = field(default_factory=list)
-    before: list[str] = field(default_factory=list)  # what the changed files used to contain
+    # Everything in the changed files, as it was and as it is.
+    before: list[str] = field(default_factory=list)
+    after: list[str] = field(default_factory=list)
 
 
 def git(root: Path, *args: str) -> str:
@@ -179,5 +181,11 @@ def read_change(directory: Path, base: str | None = None) -> Change:
     old = git(
         root, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=DM", commit, "--", "*.py"
     )
-    before = [git(root, "show", f"{commit}:{name}") for name in old.split("\0") if name]
-    return Change(root, commit, description, files, test_files, before)
+    changed = {name for name in old.split("\0") if name}
+    before = [git(root, "show", f"{commit}:{name}") for name in sorted(changed)]
+    after = [
+        (root / name).read_bytes().decode(errors="replace")
+        for name in sorted(changed | set(hunks))
+        if (root / name).is_file()
+    ]
+    return Change(root, commit, description, files, test_files, before, after)

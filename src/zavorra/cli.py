@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import sys
 from collections.abc import Sequence
@@ -11,7 +12,7 @@ from pathlib import Path
 from zavorra import __version__
 from zavorra.changes import Change, read_change
 from zavorra.errors import ZavorraError
-from zavorra.meaning import definitions_in
+from zavorra.meaning import moved
 from zavorra.pieces import FilePieces
 from zavorra.report import Result, as_diff, as_json, as_text, summarize
 from zavorra.runner import Runner, find_python
@@ -60,6 +61,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         split = args.index("--")
         args, pytest_args = args[:split], args[split + 1 :]
     options = _parser().parse_args(args)
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")  # code the terminal has no letters for
     try:
         result = _judge(options, pytest_args)
     except ZavorraError as error:
@@ -73,7 +76,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if options.json:
         print(as_json(result))
     elif options.diff:
-        sys.stdout.write(as_diff(result))
+        # As bytes: Windows would end the lines with \r\n, and git would refuse the patch.
+        sys.stdout.flush()
+        sys.stdout.buffer.write(as_diff(result).encode())
+        sys.stdout.buffer.flush()
     else:
         print(as_text(result, _style))
     return int(options.fail_over is not None and result.percent > options.fail_over)
@@ -117,13 +123,11 @@ def _judge(options: argparse.Namespace, pytest_args: list[str]) -> Result | None
 
 
 def split(change: Change) -> list[FilePieces]:
-    moved = {
-        m for source in change.before for means in definitions_in(source).values() for m in means
-    }
+    elsewhere = moved(change.before, change.after)
     files = []
     for file in change.files:
         try:
-            files.append(FilePieces(file, moved))
+            files.append(FilePieces(file, elsewhere))
         except SyntaxError as error:
             raise ZavorraError(f"{file.name}, line {error.lineno}: {error.msg}") from None
     return files

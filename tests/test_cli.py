@@ -82,11 +82,19 @@ def test_apply_leaves_a_project_whose_tests_pass(changed, capsys):
     assert "needed by a test" in capsys.readouterr().out
 
 
-def test_the_diff_applies(changed, capsys):
-    main(["--diff"])
-    patch = capsys.readouterr().out
-    subprocess.run(["git", "apply", "-"], input=patch, text=True, cwd=changed.root, check=True)
-    assert "unused" not in changed.read("app.py")
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_the_diff_applies(project, newline):
+    before = "def f():\n    return 'è 漢'\n\x0c\n"
+    unused = "\ndef unused():\n    return 'è 漢'\n"
+    project.write("app.py", before.replace("\n", newline))
+    project.write("test_app.py", "from app import f\n\ndef test_f():\n    assert f()\n")
+    project.commit()
+    project.write("app.py", (before + unused).replace("\n", newline))
+    command = [sys.executable, "-m", "zavorra", "--diff"]
+    patch = subprocess.run(command, cwd=project.root, check=True, stdout=subprocess.PIPE).stdout
+    subprocess.run(["git", "apply", "-"], input=patch, cwd=project.root, check=True)
+    assert "unused" not in project.read("app.py")
+    assert project.read("app.py").startswith("def f():")
 
 
 def test_fail_over(changed):
@@ -241,6 +249,17 @@ def test_moved_code_is_not_judged(project, capsys):
     project.write("new.py", function + "\n\n" + function.replace("f(", "g(") + "\n\nb = 1\n")
     project.write("test_app.py", "from new import f\n\ndef test_f():\n    assert f(1) == 1\n")
     assert judged(capsys) == 1
+
+
+def test_a_copy_is_not_moved_code(project, capsys):
+    project.write("app.py", "def f(x):\n    y = x\n    return y\n")
+    project.write("test_app.py", "from app import f\n\ndef test_f():\n    assert f(1) == 1\n")
+    project.commit()
+    project.write("other.py", "def same(x):\n    y = x\n    return y\n")
+    project.write("app.py", project.read("app.py") + "\n\n" + project.read("other.py"))
+    (project.root / "other.py").unlink()
+    main([])
+    assert "def same(x):" in capsys.readouterr().out
 
 
 def test_edits_are_left_alone(project, capsys):
