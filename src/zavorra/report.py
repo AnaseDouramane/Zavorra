@@ -63,7 +63,7 @@ def summarize(
         assert rendered is not None
         sources[parts.file.name] = (parts.file.source, rendered)
         seen: set[int] = set()
-        for piece in sorted(mine, key=lambda p: (p.start, -p.end)):
+        for piece in sorted(mine, key=lambda p: (p.start, -p.end, p.kind != "delete")):
             lines = (piece.deleted & parts.judged) - seen
             seen |= lines
             if lines:
