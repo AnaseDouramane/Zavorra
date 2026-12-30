@@ -7,6 +7,11 @@ version can change behaviour or options.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-30
+
 First version: `zavorra` lists the lines of a change that every test passes without,
 `--apply` takes them out, `--diff` and `--json` are for other programs, and `--fail-over`
 is for CI.
+
+[Unreleased]: https://github.com/AnaseDouramane/Zavorra/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/AnaseDouramane/Zavorra/releases/tag/v0.1.0

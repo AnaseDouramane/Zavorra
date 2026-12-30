@@ -15,7 +15,7 @@ tells you what nobody missed. No model, no score, no opinion: only your own test
 ![A change of 23 lines of code, 17 of them struck through](https://raw.githubusercontent.com/AnaseDouramane/Zavorra/main/docs/images/demo.png)
 
 ```bash
-pip install git+https://github.com/AnaseDouramane/Zavorra
+pip install zavorra
 zavorra
 ```
 
