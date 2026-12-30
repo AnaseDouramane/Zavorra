@@ -119,6 +119,19 @@ def test_tests_that_fail_without_a_reason(app, capsys, tests, dropped):
     assert ("do not pass every time" in err) == dropped
 
 
+def test_no_test_that_passes_every_time(app, capsys):
+    app.write(
+        "test_app.py",
+        "import os\nfrom app import f\n\ndef test_f():\n    f(1)\n"
+        "    assert not os.path.exists('ran')\n    open('ran', 'w').close()\n",
+    )
+    app.write("app.py", IDLE)
+    assert main([]) in (0, 2)
+    out, err = capsys.readouterr()
+    assert "can go" not in out
+    assert "no test passes every time" in err
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="only there do stacks count")
 def test_many_threads_are_not_too_much_memory(app, capsys):
     app.write("app.py", "def f(x):\n    y = 1\n    return x\n")
@@ -173,7 +186,8 @@ def test_a_patch_in_the_encoding_of_the_file(app, encoding):
 
 
 def test_windows_line_ends_stay(app):
-    app.write("app.py", f"{F}\n\nclass A:\n    a = 1\n".replace("\n", "\r\n"))
+    source = f"{F}\n\nclass A:\n    a = 1\n".replace("\n", "\r\n")
+    (app.root / "app.py").write_bytes(source.encode())
     app.write("test_app.py", f"{TEST}\ndef test_a():\n    from app import A\n    A()\n")
     assert main(["--apply"]) == 0
     text = (app.root / "app.py").read_bytes()

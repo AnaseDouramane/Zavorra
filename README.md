@@ -41,7 +41,7 @@ you ask. Python 3.12 or later, with pytest and git.
 
 ```bash
 zavorra --base main       # everything since main
-zavorra --apply           # take the lines out
+zavorra --apply           # take the lines out, and check with the tests
 zavorra --diff            # the same, as a patch
 zavorra -- tests/unit     # arguments after -- go to pytest
 ```
@@ -96,7 +96,7 @@ fast path: if no test notices, Zavorra lists it. That is why it says "code you d
 or send something real, use a container.
 
 It runs your whole suite at least twice and parts of it many times, so it is for a change that is
-ready, not for every save.
+ready, not for every save. Files that no test imports are named, not judged.
 [Every known limit](https://github.com/AnaseDouramane/Zavorra/blob/main/docs/limitations.md) ·
 [How it works](https://github.com/AnaseDouramane/Zavorra/blob/main/docs/how-it-works.md)
 

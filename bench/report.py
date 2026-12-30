@@ -64,6 +64,11 @@ def main() -> None:
         (f"{name}, without performance work", [r for r in records if not is_performance(r)])
         for name, records in rows
     ]
+    new = {name for name, spec in projects.items() if spec.get("new")}
+    rows += [
+        ("Projects some rules were written on", [r for r in everything if r["project"] not in new]),
+        ("New projects", [r for r in everything if r["project"] in new]),
+    ]
     for name, records in rows:
         low, high = interval(records)
         judged = sum(r["judged_lines"] for r in records)
@@ -81,7 +86,8 @@ def main() -> None:
         "",
         f"Commits where a test failed with the lines gone: {len(broken)} of {len(everything)}.",
         f"Median time: {median(r['seconds'] for r in everything):.0f}s, "
-        f"{median(r['runs'] for r in everything):.0f} test runs.",
+        f"{median(r['runs'] for r in everything):.0f} test runs. "
+        f"Longest: {max(r['seconds'] for r in everything) / 60:.0f} min.",
         "Commits left out: "
         + (", ".join(f"{n} ({reason})" for reason, n in sorted(skipped.items())) or "none")
         + ".",

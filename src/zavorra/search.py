@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Protocol
 
 from zavorra.changes import ChangedFile
+from zavorra.errors import ZavorraError
 from zavorra.pieces import FilePieces, Piece
 from zavorra.runner import Baseline
 
@@ -100,6 +101,8 @@ class Search:
         self.dropped |= tests
         self.tests -= tests
         self._always -= tests
+        if not self.tests:
+            raise ZavorraError("no test passes every time, so none can judge the change")
 
     def never_ran(self, piece: Piece) -> bool:
         ran = self.baseline.ran.get(os.path.realpath(piece.file.path), set())

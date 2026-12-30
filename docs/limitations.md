@@ -12,8 +12,11 @@ anything real, run Zavorra in a container.
 - Only added code is judged. A line you changed is not, nor an argument added to a call
   that was already there.
 - Python 3.12 or later, pytest and git only.
-- It runs the whole suite at least twice, and parts of it many times. On a slow suite, choose the
-  tests that matter: `zavorra -- tests/unit`.
+- It runs the whole suite at least twice, three times with `--apply`, and parts of it many
+  times: about once for each new line that has to stay, when each has its own test. A change of
+  hundreds of lines with a slow suite can take an hour. Choose the tests that matter:
+  `zavorra -- tests/unit`.
+- A test that fails now and then can make Zavorra keep a line it could have dropped.
 - Tests run at the same time in one folder. Tests that share a file or a port can disturb
   each other; that makes Zavorra keep a line it could have dropped, never the reverse. Use
   `-j1` if it happens.
@@ -22,6 +25,10 @@ anything real, run Zavorra in a container.
 - The new tests of a change count like the others. An agent that wrote a needless function
   and a test for it has a function some test needs.
 - Code that reads its own source file (`inspect.getsource`) sees the file on disk.
-- A program your tests start with `python -I` or `-E`, and code compiled by something other
-  than Python's own import system, runs as it is on disk.
+- Some code runs as it is on the disk, whatever Zavorra takes out: a script your tests start
+  by its path (`python script.py`), a program they start with `python -I` or without your
+  environment variables, and code compiled by something other than Python's own import
+  system. A line that only those need can be listed by mistake. `--apply` runs the tests on
+  the real files, and puts them back if one fails.
+- A name that is taken out stays in `__all__`, and in files of yours that no test imports.
 - An import that only a removed line used can stay behind: `ruff check --fix` takes it out.
