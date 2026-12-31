@@ -90,6 +90,10 @@ def _watch(session):
         import zavorra_watch
 
         zavorra_watch.start(str(session.config.rootpath), os.path.dirname(overlay.spec["out"]))
+    if overlay.spec.get("probe"):
+        import zavorra_probe
+
+        zavorra_probe.start()
 
 
 def _start_afresh(session):
@@ -153,6 +157,8 @@ def pytest_sessionfinish(session, exitstatus):
         extra["path"] = sys.path
     if overlay.spec.get("watch"):
         extra |= sys.modules["zavorra_watch"].found()
+    if overlay.spec.get("probe"):
+        extra["probe"] = sys.modules["zavorra_probe"].found()
     overlay.save(overlay.spec["out"], extra)
     if overlay.forked:
         # What the server made, such as a temporary folder, is not this process's to delete.

@@ -7,6 +7,7 @@ import json
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 from zavorra.changes import Change
 from zavorra.effects import NEVER, NOTHING, UNCHECKED, UNKNOWN, UNUSED, WORK, Effect
@@ -24,6 +25,7 @@ EFFECTS = {
     NOTHING: "tests run it, and it changes nothing",
     WORK: "same results without it, with more work",
 }
+MANY = 20  # calls, to be worth a word
 KINDS = {  # for the last lines, after the number of lines of each kind
     UNUSED: "used by nothing that stays",
     NOTHING: "run in tests, with no effect",
@@ -47,6 +49,8 @@ class Finding:
     detail: str = ""  # what changes without it
     test: str = ""  # one where that can be seen
     alone: bool = True  # not only when the other lines go too
+    example: dict[str, Any] | None = None  # a call in which it matters
+    tried: int = 0  # other calls in which it does not
 
 
 @dataclass
@@ -118,6 +122,8 @@ def _finding(piece: Piece, lines: int, search: Search, effect: Effect | None) ->
     reason = EFFECTS.get(effect.kind, reason)
     if not effect.alone:
         reason += ", once the others are gone"
+    if effect.tried >= MANY and effect.example is None:
+        reason += f", nor in {effect.tried} other calls"
     start = min(n for n in piece.deleted if n >= piece.start)
     code = piece.file.lines[start - 1].strip()
     # Around the body of an `if` only its first line goes, unless there is an `else`.
@@ -134,6 +140,8 @@ def _finding(piece: Piece, lines: int, search: Search, effect: Effect | None) ->
         effect.detail,
         effect.test,
         effect.alone,
+        effect.example,
+        effect.tried,
     )
 
 
@@ -151,6 +159,8 @@ def as_text(result: Result, style: Callable[[str, str], str]) -> str:
             out += ["", style("bold", file)] if out else [style("bold", file)]
         code = finding.code if len(finding.code) <= 48 else finding.code[:47] + "…"
         out.append(f"  {_place(finding):>{wide}}  {code:<48}  {style('dim', finding.reason)}")
+        if finding.example:
+            out.append(f"  {'':>{wide}}    {_example(finding.example)}")
     headline = f"{result.unneeded} of {result.judged} added lines ({result.percent:.0f}%)"
     out += [
         "",
@@ -161,6 +171,10 @@ def as_text(result: Result, style: Callable[[str, str], str]) -> str:
     if not result.complete:
         out.append("This is what was found until it was stopped: there can be more.")
     return "\n".join(out)
+
+
+def _example(example: dict[str, Any]) -> str:
+    return f"matters with {example['call']}: {example['with']}, without it {example['without']}"
 
 
 def _kinds(result: Result) -> list[str]:

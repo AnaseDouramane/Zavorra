@@ -238,6 +238,8 @@ def _short(value):
         return type(value).__qualname__
     if type(value) in _plain or type(value) in (str, bytes):
         text = repr(value) if type(value) is not int or abs(value) < 10**40 else "a large int"
+    elif isinstance(value, _by_text) and not isinstance(value, array.array):
+        text = repr(value).removeprefix("datetime.")
     elif type(value) in (list, tuple, dict, set, frozenset):
         size = len(value)
         text = repr(value) if not size else f"{type(value).__name__} of {size}"

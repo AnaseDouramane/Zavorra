@@ -71,13 +71,18 @@ def _work(requests, replies, missing, early):
             with open(path, encoding="utf-8") as f:
                 spec = json.load(f)
             patches = [] if early else _patches(spec["files"])
+            probe = spec.get("probe")
+            others = _patches(probe["files"]) if probe and patches is not None else []
         except SyntaxError:
             reply(done="invalid")
             continue
         except Exception:
-            patches = None
-        if patches is None or spec.get("ask"):
-            reply(done="fit" if patches is not None else "unfit")
+            patches = others = None
+        if patches is None or others is None:
+            reply(done="unfit")
+            continue
+        if spec.get("ask"):
+            reply(done="fit")
             continue
         child = _fork()
         if not child:
@@ -86,6 +91,8 @@ def _work(requests, replies, missing, early):
             lines.close()
             for function, code in patches:
                 function.__code__ = code
+            if probe:
+                _prepare_probe(probe, dict(patches), dict(others))
             if spec["watch"] and not early:
                 import zavorra_watch
 
@@ -102,6 +109,26 @@ def _work(requests, replies, missing, early):
             os.waitpid(child, 0)
         reply(done="ended" if ended else "timeout")
     os._exit(0)
+
+
+def _prepare_probe(probe, codes, others):
+    import zavorra_probe
+
+    modules = overlay.compiled.get(probe["file"], ())
+    inside = {code for _, module in modules for code in _outer_functions(module)}
+    functions = [
+        function
+        for code in inside
+        if code.co_firstlineno == probe["line"]
+        for function in _functions.get(code, ())
+    ]
+    # What the server has is the code of neither, where they change.
+    before = {function: code for code, found in _functions.items() for function in found}
+    versions = ({}, {})
+    for function in codes.keys() | others.keys():
+        versions[0][function] = codes.get(function, before[function])
+        versions[1][function] = others.get(function, before[function])
+    zavorra_probe.prepare(functions, versions)
 
 
 def _fork():

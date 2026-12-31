@@ -8,6 +8,7 @@ the function around it does is compared (see `inject/zavorra_watch.py`).
 
 from __future__ import annotations
 
+import ast
 import os
 import re
 from collections import defaultdict
@@ -43,27 +44,45 @@ class Effect:
     detail: str = ""
     test: str = ""  # one where it can be seen
     alone: bool = True  # not only when the rest goes too
+    # A call in which it matters ("call", "with", "without"), though no test makes one.
+    example: dict[str, Any] | None = None
+    tried: int = 0  # calls that no test makes, in which it does not
 
 
 class Watcher(Protocol):
+    def prepare(self, base: dict[Path, str], tries: int) -> None: ...
+
     def watch(
         self, sources: Mapping[Path, str], tests: frozenset[str], file: Path, lines: list[int],
         methods: list[str],
     ) -> Marks | None: ...  # fmt: skip
+
+    def probe(
+        self, sources: Mapping[Path, str], others: Mapping[Path, str], tests: frozenset[str],
+        file: Path, about: dict[str, Any],
+    ) -> dict[str, Any] | None: ...  # fmt: skip
 
 
 def find_effects(
     search: Search, runner: Watcher, jobs: int, has_time: Callable[[], bool] = lambda: True
 ) -> dict[Piece, Effect]:
     comparison = _Comparison(search, runner, has_time)
+    effects: dict[Piece, Effect] = {}
     with ThreadPoolExecutor(jobs) as pool:
         try:
-            found = list(pool.map(comparison.effect, search.accepted))
+            # On its own first. It may need others to go too, or the tests fail.
+            for alone in (True, False):
+                left = [piece for piece in search.accepted if piece not in effects]
+                base = search.without([] if alone else search.accepted)
+                if left and base is not None and has_time():
+                    runner.prepare(base, 2 + len(left))
+                    found = pool.map(lambda piece, a=alone: comparison.effect(piece, a), left)
+                    effects |= {p: e for p, e in zip(left, found, strict=True) if e is not None}
         except BaseException:
             pool.shutdown(wait=False, cancel_futures=True)
             search.runner.stop()
             raise
-    return dict(zip(search.accepted, found, strict=True))
+    return {piece: effects.get(piece) or comparison.guess(piece) for piece in search.accepted}
 
 
 def find_unused(root: Path, pieces: Group) -> dict[Piece, Effect]:
@@ -123,33 +142,70 @@ class _Comparison:
         self.has_time = has_time
         self._before: dict[tuple[object, ...], tuple[Marks | None, Marks | None]] = {}
 
-    def effect(self, piece: Piece) -> Effect:
-        if self.search.never_ran(piece):
-            return Effect(NEVER)
+    def guess(self, piece: Piece) -> Effect:
+        return Effect(NEVER if self.search.never_ran(piece) else UNKNOWN)
+
+    def effect(self, piece: Piece, alone: bool) -> Effect | None:
+        """What happens when only this goes, or when it is the last one to go. None: errors."""
+        effect = self.guess(piece)
         if (piece.scope is None and not piece.definition) or not self.has_time():
-            return Effect(UNKNOWN)
+            return effect
+        others = [] if alone else [other for other in self.search.accepted if other is not piece]
+        before, after = self.search.without(others), self.search.without([*others, piece])
+        if before is None or after is None:
+            return None
+        if effect.kind != NEVER:
+            seen = self._in_tests(piece, others)
+            if seen is None:
+                return None
+            effect = seen
+        effect = replace(effect, alone=alone)
+        if piece.scope is None or effect.kind == UNCHECKED or not self.has_time():
+            return effect
+        about = {
+            "line": piece.scope[0],
+            "words": sorted(piece.words),
+            "constants": self._constants(piece),
+        }
         tests = self.search.reaching(piece)
-        rest = [other for other in self.search.accepted if other is not piece]
-        # On its own first. It may need others to go too, or the tests fail.
-        for others in ([], rest):
-            after = self._marks([*others, piece], piece, tests)
-            if after is None:
-                continue
-            before, again = self._twice(others, piece, tests)
-            if before is None or again is None:
+        found = self.runner.probe(before, after, tests, piece.file.path, about)
+        if found is None:
+            return effect
+        return replace(effect, example=found["example"], tried=found["same"])
+
+    def _constants(self, piece: Piece) -> list[object]:
+        """Those in the piece, and then those in the rest of its function."""
+        assert piece.scope is not None
+        inside: dict[object, None] = {}
+        around: dict[object, None] = {}
+        for node in ast.walk(self.search.files[piece.file].tree):
+            if (
+                isinstance(node, ast.Constant)
+                and piece.scope[0] <= node.lineno <= piece.scope[1]
+                and isinstance(node.value, str | int | float)
+                and len(repr(node.value)) < 100
+            ):
+                mine = node.lineno in piece.deleted or node.lineno in piece.body
+                (inside if mine else around)[node.value] = None
+        return [*inside, *(value for value in around if value not in inside)][:30]
+
+    def _in_tests(self, piece: Piece, others: Group) -> Effect | None:
+        tests = self.search.reaching(piece)
+        after = self._marks([*others, piece], piece, tests)
+        if after is None:
+            return None
+        before, again = self._twice(others, piece, tests)
+        if before is None or again is None:
+            return Effect(UNKNOWN)
+        effect = compare(before, again, after)
+        if effect.kind in {WORK, UNCHECKED}:  # seen once, it could be chance
+            second = self._marks([*others, piece], piece, tests)
+            if second is None:
                 return Effect(UNKNOWN)
-            effect = compare(before, again, after)
-            if effect.kind in {WORK, UNCHECKED}:  # seen once, it could be chance
-                second = self._marks([*others, piece], piece, tests)
-                if second is None:
-                    return Effect(UNKNOWN)
-                other = compare(before, again, second)
-                if other.kind != effect.kind:
-                    effect = Effect(
-                        NOTHING if UNCHECKED not in {effect.kind, other.kind} else UNKNOWN
-                    )
-            return replace(effect, alone=not others)
-        return Effect(UNKNOWN)
+            other = compare(before, again, second)
+            if other.kind != effect.kind:
+                return Effect(NOTHING if UNCHECKED not in {effect.kind, other.kind} else UNKNOWN)
+        return effect
 
     def _twice(
         self, without: Group, piece: Piece, tests: frozenset[str]

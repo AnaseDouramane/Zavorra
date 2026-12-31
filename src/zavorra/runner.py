@@ -27,6 +27,8 @@ _INJECT = Path(__file__).parent / "inject"
 MIN_TIMEOUT = 20.0
 MIN_MEMORY = 2 * 1024**3
 SEED = "0"  # for the order of sets
+PROBE_SECONDS = 1.0  # seconds to look for a call in which a piece matters
+PROBE_TESTS = 3  # tests to start from
 MAX_WATCH = 60.0  # seconds of tests, too many to run them again and again
 _PROBE = """
 import json, sys
@@ -313,6 +315,27 @@ class Runner:
             return None
         return result
 
+    def probe(
+        self, sources: Mapping[Path, str], others: Mapping[Path, str], tests: frozenset[str],
+        file: Path, about: dict[str, Any],
+    ) -> dict[str, Any] | None:  # fmt: skip
+        """A call where `sources` and `others` differ, in the function that `about` tells.
+
+        It begins with the calls that the fastest of `tests` make.
+        """
+        assert self._baseline is not None
+        tests -= self._cold
+        if self._server is None or not tests:
+            return None
+        times = self._baseline.times
+        some = sorted(tests, key=lambda test: (times.get(test, 0), test))[:PROBE_TESTS]
+        probe = {
+            **about, "file": os.path.realpath(file), "files": _real(others),
+            "seconds": PROBE_SECONDS,
+        }  # fmt: skip
+        done, result = self._fork(self._server, _real(sources), frozenset(some), probe=probe)
+        return result.get("probe") if done == "ended" and result is not None else None
+
     def _spread(
         self, server: Server, files: dict[str, str | None], tests: frozenset[str]
     ) -> frozenset[str]:
@@ -327,12 +350,13 @@ class Runner:
     def _fork(
         self, server: Server, files: dict[str, str | None], tests: frozenset[str] | None,
         stop: bool = False, watch: dict[str, Any] | None = None,
+        probe: dict[str, Any] | None = None,
     ) -> tuple[str, dict[str, Any] | None]:  # fmt: skip
         """A try in a fork of the server, or only whether it could do it, without `tests`."""
         assert self._baseline is not None
         work = Path(tempfile.mkdtemp(dir=self._temporary))
         spec = self._spec(work, files, tests or frozenset(), stop)
-        spec["watch"] = watch
+        spec["watch"], spec["probe"] = watch, probe
         busy = self._processors() * (10 if watch else 1)  # all that it notes takes time
         times = {test: self._baseline.times.get(test, 0) for test in tests or ()}
         needed = (sum(times.values()) + self._baseline.setup) * (10 if watch else 1)
@@ -341,7 +365,7 @@ class Runner:
             spec["arguments"] = self._command(tests, work, stop)[3:]
         spec["times"] = {test: round(time * busy, 3) for test, time in times.items() if time > 0.01}
         spec["setup"] = self._baseline.setup * busy
-        spec["timeout"] = 5 + 10 * needed
+        spec["timeout"] = 5 + 10 * needed + (4 * PROBE_SECONDS if probe else 0)
         spec["ask"] = tests is None
         path = work / "spec.json"
         path.write_text(json.dumps(spec), encoding="utf-8")

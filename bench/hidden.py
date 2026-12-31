@@ -106,6 +106,8 @@ def measure(name: str, spec: dict[str, list[str]], sha: str) -> dict[str, object
                     "lines": lines,
                     "effect": effect.kind,
                     "detail": effect.detail,
+                    "example": effect.example,
+                    "tried": effect.tried,
                     "alone": before == {},
                     "needed": len(failing),
                     "reached": len(tests),
