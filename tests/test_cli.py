@@ -1,6 +1,8 @@
 import json
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 
@@ -306,7 +308,25 @@ def test_any_change_is_looked_at_again(changed, capsys, different):
     assert "nothing changed" not in capsys.readouterr().err
 
 
-def test_a_time_limit_gives_what_was_found_until_then(project, capsys):
+class EarlyTimer(threading.Thread):
+    """Goes off as soon as something was found, however fast the machine is."""
+
+    def __init__(self, seconds, stop):
+        super().__init__(daemon=True)
+        assert 200 < seconds < 240
+        self.stop = stop
+
+    def run(self):
+        while not self.stop.__self__._search.accepted:
+            time.sleep(0.01)
+        self.stop()
+
+    def cancel(self):
+        pass
+
+
+def test_a_time_limit_gives_what_was_found_until_then(project, capsys, monkeypatch):
+    monkeypatch.setattr("zavorra.cli.threading.Timer", EarlyTimer)
     project.write("app.py", "names = []\n")
     project.commit()
     count = 12
@@ -318,7 +338,7 @@ def test_a_time_limit_gives_what_was_found_until_then(project, capsys):
         "import time\nimport app\nimport pytest\n\n@pytest.mark.parametrize('n', range(12))\n"
         "def test(n):\n    time.sleep(0.25)\n    assert getattr(app, f'f{n}')(n) == n\n",
     )
-    assert main(["--json", "--minutes", "0.1", "-j", "2"]) == 0
+    assert main(["--json", "--minutes", "5", "-j", "2"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["complete"] is False
     assert "def unused():" in [finding["code"] for finding in result["findings"]]
