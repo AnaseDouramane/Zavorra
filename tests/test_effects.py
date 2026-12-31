@@ -224,3 +224,5 @@ def test_a_check_that_only_changes_the_error(project, capsys):
     assert (
         "changes only the error with x = None: raises ValueError, without it raises TypeError"
     ) in capsys.readouterr().out
+    main(["--no-examples"])
+    assert "x = None" not in capsys.readouterr().out

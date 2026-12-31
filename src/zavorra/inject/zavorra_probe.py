@@ -338,7 +338,8 @@ def _values(value, constants, samples, others):
 
 
 def _some(value, kind, fitting, constants, samples, others):
-    yield from fitting[:8]
+    # Those that are messages come last: nobody calls a function with one.
+    yield from [each for each in fitting if str(each).count(" ") < 2][:8]
     if kind is bool:
         yield not value
     elif kind is int:
@@ -386,6 +387,7 @@ def _some(value, kind, fitting, constants, samples, others):
     yield from samples
     if value is None:
         yield from (0, 1, "", "a", [], {}, True, False)
+    yield from fitting[:8]
 
 
 def _outcome(version, given, changes, everywhere):

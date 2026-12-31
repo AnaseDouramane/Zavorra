@@ -67,6 +67,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--fresh", action="store_true", help="search again, though nothing changed since last time"
     )
+    parser.add_argument(
+        "--no-examples",
+        action="store_true",
+        help="do not call your functions with arguments that no test gives them",
+    )
     parser.add_argument("--python", help="interpreter to run the tests with")
     parser.add_argument("--version", action="version", version=f"zavorra {__version__}")
     return parser
@@ -166,7 +171,8 @@ def _judge(options: argparse.Namespace, pytest_args: list[str]) -> Result:
     if not any(parts.judged for parts in files):
         return Result(change.description)
     python = options.python or find_python(directory, change.root)
-    state = last.state_of(change, directory, python, pytest_args)
+    asked = [f"examples: {not options.no_examples}", *pytest_args]
+    state = last.state_of(change, directory, python, asked)
     result = None if options.fresh else last.load(change.root, state)
     if result and not result.complete and not (options.apply or options.diff or options.json):
         result = None  # to ask again is to ask for more
@@ -175,7 +181,7 @@ def _judge(options: argparse.Namespace, pytest_args: list[str]) -> Result:
         if not options.apply:
             return result
     jobs = max(1, options.jobs)
-    runner = Runner(directory, python, pytest_args, jobs)
+    runner = Runner(directory, python, pytest_args, jobs, examples=not options.no_examples)
     try:
         if result is None:
             result = _search(change, files, runner, jobs, clock)

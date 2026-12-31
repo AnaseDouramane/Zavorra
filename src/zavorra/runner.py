@@ -76,9 +76,11 @@ def find_python(directory: Path, root: Path) -> str:
 
 class Runner:
     def __init__(
-        self, directory: Path, python: str, pytest_args: Sequence[str], jobs: int = 1
-    ) -> None:
+        self, directory: Path, python: str, pytest_args: Sequence[str], jobs: int = 1,
+        examples: bool = True,
+    ) -> None:  # fmt: skip
         self.directory = directory
+        self.examples = examples
         self.jobs = jobs
         self.python = python
         self.pytest_args = list(pytest_args)
@@ -334,7 +336,7 @@ class Runner:
         """
         assert self._baseline is not None
         tests -= self._cold
-        if self._server is None or not tests:
+        if not self.examples or self._server is None or not tests:
             return None
         times = self._baseline.times
         some = sorted(tests, key=lambda test: (times.get(test, 0), test))[:PROBE_TESTS]
