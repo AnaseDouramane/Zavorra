@@ -268,3 +268,57 @@ def test_edits_are_left_alone(project, capsys):
     project.write("test_app.py", "from app import g\n\ndef test_g():\n    assert g() == 1\n")
     assert main([]) == 0
     assert "adds no Python code" in capsys.readouterr().err
+
+
+def test_a_second_look_is_immediate_and_apply_uses_it(changed, capsys, monkeypatch):
+    changed.write("other.txt", "not ignored, and part of the state\n")
+    main([])
+    first = capsys.readouterr().out
+    monkeypatch.setattr("zavorra.cli._search", None)  # nothing to search again
+    main([])
+    assert capsys.readouterr().out == first
+    before = changed.read("app.py")
+    assert main(["--apply"]) == 0
+    assert "unused" not in changed.read("app.py")
+    assert main(["--undo"]) == 0
+    assert changed.read("app.py") == before
+    assert main(["--undo"]) == 2
+    assert "nothing to undo" in capsys.readouterr().err
+
+
+def test_undo_does_not_touch_what_changed_since(changed, capsys):
+    main(["--apply"])
+    changed.write("app.py", changed.read("app.py") + "\n\nlater = 1\n")
+    assert main(["--undo"]) == 2
+    assert "later = 1" in changed.read("app.py")
+    assert "changed since then" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("different", ["app.py", "test_app.py", "other.txt", "--fresh"])
+def test_any_change_is_looked_at_again(changed, capsys, different):
+    main([])
+    if different != "--fresh":
+        path = changed.root / different
+        text = changed.read(different) if path.exists() else ""
+        changed.write(different, text + "\n# more\n")
+    capsys.readouterr()
+    main(["--fresh"] if different == "--fresh" else [])
+    assert "nothing changed" not in capsys.readouterr().err
+
+
+def test_a_time_limit_gives_what_was_found_until_then(project, capsys):
+    project.write("app.py", "names = []\n")
+    project.commit()
+    count = 12
+    # No test runs the first function: that goes at once. The others take longer.
+    slow = "".join(f"\n\ndef f{n}(x):\n    y = x\n    return y\n" for n in range(count))
+    project.write("app.py", f"names = []\n\n\ndef unused():\n    return 1\n{slow}")
+    project.write(
+        "test_app.py",
+        "import time\nimport app\nimport pytest\n\n@pytest.mark.parametrize('n', range(12))\n"
+        "def test(n):\n    time.sleep(0.25)\n    assert getattr(app, f'f{n}')(n) == n\n",
+    )
+    assert main(["--json", "--minutes", "0.1", "-j", "2"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["complete"] is False
+    assert "def unused():" in [finding["code"] for finding in result["findings"]]

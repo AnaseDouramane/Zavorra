@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -11,23 +11,29 @@ from typing import Protocol
 
 from zavorra.changes import ChangedFile
 from zavorra.errors import ZavorraError
-from zavorra.pieces import FilePieces, Piece
+from zavorra.pieces import WORD, FilePieces, Piece
 from zavorra.runner import Baseline
 
 Group = list[Piece]
+RARE = 8  # lines with a word, few enough to think that they go together
 
 
 class Tests(Protocol):
-    def passes(self, sources: dict[Path, str], tests: frozenset[str]) -> bool: ...
+    def prepare(self, base: dict[Path, str], tries: int) -> None: ...
+
+    def passes(self, sources: dict[Path, str], tests: frozenset[str], inside: bool) -> bool: ...
+
+    def still_failing(self, sources: dict[Path, str], tests: frozenset[str]) -> frozenset[str]: ...
 
     def failing(self, sources: dict[Path, str], tests: frozenset[str]) -> frozenset[str]: ...
 
     def unsteady(self, tests: frozenset[str]) -> tuple[frozenset[str], frozenset[str]]: ...
 
-    def stop(self) -> None: ...
+    def blamed(self) -> frozenset[str]: ...
 
-    @property
-    def blamed(self) -> set[str]: ...
+    def interrupt(self) -> None: ...
+
+    def stop(self) -> None: ...
 
 
 class Search:
@@ -53,11 +59,14 @@ class Search:
         self.accepted: Group = []
         self.tests = baseline.passed  # those that have to pass at the end
         self.dropped: frozenset[str] = frozenset()  # those that do not even pass every time
+        self.enough = False  # set at any time: look no further, and check what was found
+        self.complete = True
+        self._checking = False
         self._alone: frozenset[str] = frozenset()  # tests that fail when others do not run
-        self._steady: frozenset[str] = frozenset()  # tests that do pass when others do not run
         self._compared = False
         self._always: frozenset[str] = frozenset()
         self._refused: Group = []
+        self._rendered: dict[tuple[ChangedFile, bool, frozenset[int]], str] = {}
         self._known: dict[tuple[tuple[tuple[str, str], ...], frozenset[str]], bool] = {}
 
     def run(self) -> Group:
@@ -77,25 +86,52 @@ class Search:
         if idle:
             self._settle([idle])
         self._settle(self._chunks(self._open(statements)))
-        while self._learn():
-            self._refused.clear()
-            self._settle(self._chunks(self._open(statements)))
         self._again()
         self._confirm()
 
-    def _learn(self) -> bool:
-        """Whether tries failed because of tests that fail with all of the change there too.
+    def _mistaken(self) -> bool:
+        """Whether tries failed because of tests that fail without what was tried, too.
 
-        Some have another name each time; others need a test that runs before them.
+        What was accepted can need a test that did not seem to reach it: that goes back now,
+        or every try with that test would fail. Other tests have another name each time, or
+        need a test that runs before them.
         """
-        suspects = frozenset(self.runner.blamed) & self.tests - self._alone - self._steady
-        if not suspects:
+        suspects = self.runner.blamed() & self.tests - self._alone
+        sources = self._sources(self.accepted, blank=True, new=[])
+        if not suspects or sources is None:
             return False
-        failing, missing = self.runner.unsteady(suspects)
-        self._steady |= suspects - failing - missing
-        self._alone |= failing
+        self.runner.prepare(sources, 2)
+        failing = self.runner.still_failing(sources, suspects)
+        if not failing:
+            return False
+        anyway, missing = self.runner.unsteady(failing)
+        self._alone |= anyway | (failing & self._always)
         self._drop(missing)
-        return bool(failing or missing)
+        self._known = {key: passed for key, passed in self._known.items() if passed}
+        needed = failing - self._alone - missing
+        if needed:
+            self._always |= needed
+            candidates, self.accepted = self.accepted, []
+            self._repair(candidates)
+        return True
+
+    def _repair(self, candidates: Group) -> None:
+        """Take back what the tests need, also when there is no time to look for more."""
+        checking, self._checking = self._checking, True
+        self._settle([candidates])
+        self._checking = checking
+
+    def stop_looking(self) -> None:
+        """From another thread: what was found is checked, and that is all."""
+        self.enough = True
+        if not self._checking:
+            self.runner.interrupt()
+
+    def _is_over(self) -> bool:
+        if not self.enough or self._checking:
+            return False
+        self.complete = False
+        return True
 
     def _drop(self, tests: frozenset[str]) -> None:
         self.dropped |= tests
@@ -131,30 +167,36 @@ class Search:
         size = max(1, -(-len(pieces) // self.jobs))
         return [pieces[i : i + size] for i in range(0, len(pieces), size)]
 
-    def _settle(self, groups: list[Group]) -> None:
-        while groups:
+    def _settle(self, groups: list[Group], deeper: bool = True) -> None:
+        while groups and not self._is_over():
             groups = [g for group in groups if (g := self._open(group))]
+            self.runner.prepare(self._sources(self.accepted, True, []) or {}, len(groups))
             results = list(self._pool.map(lambda g: self._try([*self.accepted, *g], g), groups))
             winners = [g for g, ok in zip(groups, results, strict=True) if ok]
             losers = [g for g, ok in zip(groups, results, strict=True) if not ok]
             together = [piece for group in winners for piece in group]
             if len(winners) > 1 and not self._try([*self.accepted, *together], together):
                 for group in winners:
-                    if self._try([*self.accepted, *group], group):
+                    if self._is_over() or self._try([*self.accepted, *group], group):
                         self.accepted.extend(group)
                     else:
                         losers.append(group)
             else:
                 self.accepted.extend(together)
             self.progress(sum(map(len, self._gone().values())))
-            groups = [part for group in losers for part in self._split(group)]
+            if losers and not self._is_over() and self._mistaken():
+                groups = losers
+            else:
+                groups = [part for group in losers for part in self._split(group, deeper)]
 
-    def _split(self, group: Group) -> list[Group]:
+    def _split(self, group: Group, deeper: bool) -> list[Group]:
         if len(group) > 1:
             half = len(group) // 2
             return [group[:half], group[half:]]
         piece = group[0]
         self._refused.append(piece)
+        if not deeper or self.enough:
+            return []
         if piece.definition and self.never_ran(piece) and self._is_used(piece):
             return []  # something no test reaches calls it: an empty function would be worse
         return [piece.children] if piece.children else []
@@ -166,18 +208,48 @@ class Search:
 
     def _again(self) -> None:
         """What only the pieces now gone were using can go too."""
-        for _ in range(3):
-            text = "\n".join("\n".join(p.file.lines[p.start - 1 : p.end]) for p in self.accepted)
-            words = set(re.findall(r"\w+", text))
-            retry = self._open(p for p in self._refused if p.names & words)
-            before = len(self.accepted)
+        done = 0
+        while len(self.accepted) > done:
+            fresh, done = self.accepted[done:], len(self.accepted)
+            scopes = {(piece.file, piece.scope) for piece in fresh if piece.scope}
+            inside = {id(piece) for piece in fresh}
+            words = {word for piece in fresh for word in piece.words}
+            names = {name for piece in fresh for name in piece.names}
+            rare = {word for word, times in self._left(words).items() if times <= RARE}
+            retry = [
+                piece
+                for piece in self._open(self._refused)
+                if (piece.file, piece.scope) in scopes
+                or any(id(part) in inside for part in piece.walk())
+                or (
+                    (piece.names & (names if piece.definition else words))
+                    and (piece.definition or not self._is_mentioned(piece))
+                )
+                or (piece.names if piece.children else piece.words) & rare
+            ]
             self._refused = [p for p in self._refused if p not in retry]
-            self._settle([[piece] for piece in retry])
-            if len(self.accepted) == before:
-                return
+            self._settle([[piece] for piece in retry], deeper=False)
+            if len(self.accepted) < done:
+                return  # some went back: whatever is left to find, it is not worth a loop
+
+    def _left(self, words: set[str], piece: Piece | None = None) -> Counter[str]:
+        """On how many lines each word still is, without what is gone and without `piece`."""
+        gone = self._gone()
+        if piece:
+            gone[piece.file] |= piece.deleted
+        found: Counter[str] = Counter()
+        for file in self.files:
+            for n, line in enumerate(file.lines, 1):
+                if n not in gone[file]:
+                    found.update(words.intersection(WORD.findall(line)))
+        return found
+
+    def _is_mentioned(self, piece: Piece) -> bool:
+        return piece.scope is not None or bool(self._left(set(piece.names), piece))
 
     def _confirm(self) -> None:
         """Run every test on the result; when some fail, find which pieces they need."""
+        self._checking = True
         while self.accepted:
             failing = self._failing()
             if failing and not self._compared:
@@ -196,25 +268,42 @@ class Search:
             if not fresh:
                 self._known.clear()
                 candidates = candidates[: len(candidates) // 2]
-            self._settle([candidates])
+            self._repair(candidates)
 
     def _failing(self) -> frozenset[str]:
         sources = self._sources(self.accepted)
         return self.tests if sources is None else self.runner.failing(sources, self.tests)
 
-    def _sources(self, pieces: Group) -> dict[Path, str] | None:
+    def _sources(
+        self, pieces: Group, blank: bool = False, new: Group | None = None
+    ) -> dict[Path, str] | None:
+        """The files without `pieces`. With `blank`, all of them, for `prepare` and tries.
+
+        Only the `new` pieces can leave a name undefined, when they are told apart.
+        """
         sources = {}
         for file, parts in self.files.items():
             mine = [p for p in pieces if p.file is file]
-            if mine:
-                source = parts.render(mine)
-                if source is None or parts.leaves_undefined(source):
+            if blank and not mine:
+                sources[file.path] = file.source
+            elif mine:
+                key = (file, blank, frozenset(map(id, mine)))
+                fresh = None if new is None else [p for p in new if p.file is file]
+                if fresh == [] and key in self._rendered:
+                    sources[file.path] = self._rendered[key]
+                    continue
+                source = parts.render(mine, blank)
+                if source is None or parts.leaves_undefined(source, fresh):
                     return None
+                if fresh == []:
+                    self._rendered[key] = source
                 sources[file.path] = source
         return sources
 
     def _try(self, pieces: Group, new: Group) -> bool:
-        sources = self._sources(pieces)
+        if self._is_over():
+            return False
+        sources = self._sources(pieces, blank=True, new=new)
         if sources is None:
             return False
         tests = self._tests_for(new)
@@ -222,8 +311,16 @@ class Search:
             return True  # nothing reaches it; the run at the end has the last word
         key = (tuple(sorted((str(p), s) for p, s in sources.items())), tests)
         if key not in self._known:
-            self._known[key] = self.runner.passes(sources, tests)
+            self._known[key] = self.runner.passes(sources, tests, all(piece.scope for piece in new))
         return self._known[key]
+
+    def reaching(self, piece: Piece) -> frozenset[str]:
+        """The tests that run the function that `piece` is in."""
+        return self._tests_for([piece])
+
+    def without(self, pieces: Group) -> dict[Path, str] | None:
+        """All the files without `pieces`, each line where it was. None: that cannot work."""
+        return self._sources(pieces, blank=True)
 
     def _tests_for(self, pieces: Group) -> frozenset[str]:
         tests: set[str] = set(self._always)

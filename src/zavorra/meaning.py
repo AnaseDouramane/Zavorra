@@ -81,7 +81,8 @@ def _depends_on_where(test: ast.expr) -> bool:
 def undefined_names(source: str) -> set[str]:
     """Names that are used in a source and defined nowhere in it."""
     tree = ast.parse(source)
-    if any(isinstance(n, ast.ImportFrom) and n.names[0].name == "*" for n in ast.walk(tree)):
+    nodes = list(ast.walk(tree))
+    if any(type(n) is ast.ImportFrom and n.names[0].name == "*" for n in nodes):
         return set()
     top = symtable.symtable(source, "", "exec")
     used: set[str] = set()
@@ -96,23 +97,27 @@ def undefined_names(source: str) -> set[str]:
                 defined.add(symbol.get_name())
             if symbol.is_referenced() and (table is top or symbol.is_global()):
                 used.add(symbol.get_name())
-    return (used | _in_annotations(tree)) - defined
+    return (used | _in_annotations(nodes)) - defined
 
 
-def _in_annotations(tree: ast.Module) -> set[str]:
+def _in_annotations(nodes: list[ast.AST]) -> set[str]:
     """Names in annotations that nothing evaluates, but type checkers read."""
-    bound = {n.name for n in ast.walk(tree) if isinstance(n, (*Definition, ast.TypeVar))}
+    bound: set[str] = set()
     used: set[str] = set()
     waiting: list[ast.AST | None] = []
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.arg, ast.AnnAssign)):
+    for node in nodes:
+        if isinstance(node, ast.Name):
+            if isinstance(node.ctx, ast.Store):
+                bound.add(node.id)
+        elif isinstance(node, (ast.arg, ast.AnnAssign)):
             waiting.append(node.annotation)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            waiting.append(node.returns)
-        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-            bound.add(node.id)
+        elif isinstance(node, (*Definition, ast.TypeVar)):
+            bound.add(node.name)
+            waiting.append(getattr(node, "returns", None))
     while waiting:
-        for node in ast.walk(waiting.pop() or ast.Pass()):
+        if (annotation := waiting.pop()) is None:
+            continue
+        for node in ast.walk(annotation):
             if isinstance(node, ast.Name):
                 used.add(node.id)
             elif isinstance(node, ast.Constant) and isinstance(node.value, str):

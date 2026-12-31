@@ -1,0 +1,194 @@
+"""Keep a pytest process that has collected the tests, and fork it for each try.
+
+Starting Python, importing the project and collecting its tests takes longer than most
+tries. A fork has all that done. It gives other code to the functions that change, and
+pytest goes on as if nothing had happened. When more than functions change, or a function
+that changes has run already, the answer is "unfit": see `zavorra_early.py` for those.
+"""
+
+import ast
+import contextlib
+import gc
+import json
+import os
+import signal
+import threading
+import time
+import types
+import warnings
+
+import zavorra_overlay as overlay
+
+_functions = {}  # code -> the functions made from it
+_same = (
+    "co_code", "co_names", "co_varnames", "co_freevars", "co_cellvars", "co_flags",
+    "co_argcount", "co_posonlyargcount", "co_kwonlyargcount", "co_exceptiontable",
+)  # fmt: skip
+
+
+def serve(channels, early=False):
+    """In each fork, return what it has to do. Return None in the server, when it is over."""
+    if any(not each.daemon for each in threading.enumerate()[1:]):
+        return None  # a fork has none of the threads, and may wait for them for ever
+    overlay.stop_noting_starts()
+    changed = {code for modules in overlay.compiled.values() for _, code in modules}
+    codes = {code for module in changed for code in _outer_functions(module)}
+    for each in gc.get_objects():
+        if type(each) is types.FunctionType and each.__code__ in codes:
+            _functions.setdefault(each.__code__, []).append(each)
+    for channel in channels:
+        for end in channel:
+            os.set_inheritable(end, False)
+    gc.collect()
+    gc.freeze()
+    workers = []
+    for requests, replies in channels:
+        worker = _fork()
+        if not worker:
+            for channel in channels:
+                for end in channel:
+                    if end not in (requests, replies):
+                        os.close(end)
+            return _work(requests, replies, early)
+        workers.append(worker)
+    for channel in channels:
+        for end in channel:
+            os.close(end)
+    for worker in workers:
+        os.waitpid(worker, 0)
+    return None
+
+
+def _work(requests, replies, early):
+    def reply(**answer):
+        os.write(replies, json.dumps(answer).encode() + b"\n")
+
+    reply(ready=True)
+    lines = os.fdopen(requests, encoding="utf-8")
+    for line in lines:
+        path = line.rstrip("\n")
+        try:
+            with open(path, encoding="utf-8") as f:
+                spec = json.load(f)
+            patches = [] if early else _patches(spec["files"])
+        except SyntaxError:
+            reply(done="invalid")
+            continue
+        except Exception:
+            patches = None
+        if patches is None or spec.get("ask"):
+            reply(done="fit" if patches is not None else "unfit")
+            continue
+        child = _fork()
+        if not child:
+            os.setsid()
+            os.close(replies)
+            lines.close()
+            for function, code in patches:
+                function.__code__ = code
+            return spec
+        reply(child=child)
+        ended = _wait(child, spec["timeout"])
+        _kill_all(child)
+        if not ended:
+            os.waitpid(child, 0)
+        reply(done="ended" if ended else "timeout")
+    os._exit(0)
+
+
+def _fork():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # about threads: whether it works is tried at once
+        return os.fork()
+
+
+def _wait(child, timeout):
+    end = time.monotonic() + timeout
+    pause = 0.0005
+    while time.monotonic() < end:
+        if os.waitpid(child, os.WNOHANG)[0]:
+            return True
+        time.sleep(pause)
+        pause = min(pause * 1.3, 0.01)
+    return False
+
+
+def _kill_all(child):
+    try:
+        os.killpg(child, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(child, signal.SIGKILL)
+
+
+def _outer_functions(code):
+    """The functions of a module and of its classes, without those inside functions."""
+    for const in code.co_consts:
+        if isinstance(const, types.CodeType):
+            if const.co_flags & 1:  # CO_OPTIMIZED: a function
+                yield const
+            else:
+                yield from _outer_functions(const)
+
+
+def _patches(files):
+    """The functions to change, each with its new code. None: that is not enough."""
+    patches = []
+    for path, source in files.items():
+        for loader, old in overlay.compiled.get(path, ()):
+            pairs = []
+            new = loader.source_to_code(source, old.co_filename)
+            if not _compare(old, new, pairs):
+                return None
+            if any(a.co_freevars != b.co_freevars for a, b in pairs):
+                # `super()` went, and with it the only use of a cell that the function has.
+                new = _with_cells(loader, source, old.co_filename, pairs)
+                pairs = []
+                if new is None or not _compare(old, new, pairs):
+                    return None
+            for before, after in pairs:
+                functions = _functions.get(before)
+                if (
+                    not functions
+                    or before in overlay.started
+                    or before.co_freevars != after.co_freevars
+                ):
+                    return None
+                patches.extend((function, after) for function in functions)
+    return patches
+
+
+def _compare(old, new, pairs):
+    """Collect the functions that differ. False: what is around them does too."""
+    if any(getattr(old, name) != getattr(new, name) for name in _same):
+        return False
+    if len(old.co_consts) != len(new.co_consts):
+        return False
+    for a, b in zip(old.co_consts, new.co_consts, strict=True):
+        if type(a) is not type(b):
+            return False
+        if isinstance(a, types.CodeType):
+            if a.co_name != b.co_name or a.co_firstlineno != b.co_firstlineno:
+                return False
+            if a.co_flags & 1:
+                if a != b:
+                    pairs.append((a, b))
+            elif not _compare(a, b, pairs):
+                return False
+        elif repr(a) != repr(b):
+            return False
+    return True
+
+
+def _with_cells(loader, source, filename, pairs):
+    lines = {b.co_firstlineno for a, b in pairs if set(a.co_freevars) - set(b.co_freevars)}
+    if any(set(a.co_freevars) - set(b.co_freevars) - {"__class__"} for a, b in pairs):
+        return None
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+            if first in lines:
+                use = ast.Expr(ast.Name("__class__", ast.Load()))
+                node.body.append(ast.If(ast.Constant(False), [use], []))
+    return loader.source_to_code(ast.fix_missing_locations(tree), filename)

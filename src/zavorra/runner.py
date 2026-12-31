@@ -14,20 +14,23 @@ import tempfile
 import threading
 import time
 from collections.abc import Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
 from zavorra.errors import ZavorraError
+from zavorra.server import AVAILABLE, Server
 
 _INJECT = Path(__file__).parent / "inject"
 MIN_TIMEOUT = 20.0
 MIN_MEMORY = 2 * 1024**3
+MAX_WATCH = 60.0  # seconds of tests, too many to run them again and again
 _PROBE = """
 import json, sys
 from importlib.util import find_spec
-found = [n for n in ("pytest", "xdist", "pytest_cov") if find_spec(n)]
+found = [n for n in ("pytest", "xdist", "pytest_cov", "pytest_randomly") if find_spec(n)]
 print(json.dumps([list(sys.version_info[:2]), found]))
 """
 
@@ -42,6 +45,14 @@ class Baseline:
     test_files: frozenset[str] = frozenset()  # files that pytest found tests in
     ran: dict[str, set[int]] = field(default_factory=dict)  # file -> lines that ran at all
     tests: dict[tuple[str, int], set[str]] = field(default_factory=dict)
+    times: dict[str, float] = field(default_factory=dict)  # test -> seconds
+    processor: float = 0.0  # seconds of processor time for all of them
+    setup: float = 0.0  # the longest time a test spent on what it needs
+
+    @property
+    def collected(self) -> float:
+        """Seconds before the first test."""
+        return max(0.0, self.seconds - sum(self.times.values()))
 
 
 def find_python(directory: Path, root: Path) -> str:
@@ -60,17 +71,28 @@ def find_python(directory: Path, root: Path) -> str:
 
 
 class Runner:
-    def __init__(self, directory: Path, python: str, pytest_args: Sequence[str]) -> None:
+    def __init__(
+        self, directory: Path, python: str, pytest_args: Sequence[str], jobs: int = 1
+    ) -> None:
         self.directory = directory
+        self.jobs = jobs
         self.python = python
         self.pytest_args = list(pytest_args)
         self.runs = 0
+        self._baseline: Baseline | None = None
+        self._server: Server | None = None
+        self._early: Server | None = None  # does what the other cannot, not as fast
+        self._base: dict[str, str | None] = {}  # what the server started with
+        self._no_server = not AVAILABLE
+        self._cold: frozenset[str] = frozenset()  # tests that a fork gets wrong
+        self._changed: list[str] = []
         self._timeout: float | None = None
         self._memory = 0
         self._config: list[str] = []
         self._first: dict[str, None] = {}  # tests that failed a try, the latest last
+        self._endless: dict[str, None] = {}  # tests that did not come to an end, in a try
         self._changed_tests: list[str] = []
-        self.blamed: set[str] = set()  # every test that made a try fail
+        self._blamed: set[str] = set()  # every test that made a try fail
         self._running: set[subprocess.Popen[bytes]] = set()
         self._stopped = False
         self._lock = threading.Lock()
@@ -83,8 +105,23 @@ class Runner:
             self._stopped = True
             for process in self._running:
                 _kill(process)
+            for server in (self._server, self._early):
+                if server is not None:
+                    server.kill()
+
+    def interrupt(self) -> None:
+        """End the runs of this moment, from another thread, as if they had failed."""
+        with self._lock:
+            for process in self._running:
+                _kill(process)
+            for server in (self._server, self._early):
+                if server is not None:
+                    server.interrupt()
 
     def close(self) -> None:
+        for server in (self._server, self._early):
+            if server is not None:
+                server.close()
         shutil.rmtree(self._temporary, ignore_errors=True)
 
     def _probe(self) -> list[str]:
@@ -109,6 +146,8 @@ class Runner:
             flags.append("-n0")
         if "pytest_cov" in found:
             flags.append("--no-cov")
+        if "pytest_randomly" in found:
+            flags.append("--randomly-seed=1")  # the same order, and the same numbers, each time
         return flags
 
     def baseline(self, files: Iterable[Path], test_files: Iterable[Path] = ()) -> Baseline:
@@ -129,6 +168,7 @@ class Runner:
             )
         self._timeout = max(MIN_TIMEOUT, seconds * 4 + 1)
         self._memory = max(MIN_MEMORY, result["memory"])
+        self._changed = list(real)
         self._config = ["--rootdir", result["rootdir"]]
         if result["inifile"]:
             self._config += ["-c", result["inifile"]]
@@ -146,7 +186,17 @@ class Runner:
             skipped,
             len(result["not_passed"]) - skipped,
             frozenset(result["test_files"]),
+            times=result["seconds"],
+            processor=result["processor"],
+            setup=result["setup"],
         )
+        self._imports = {
+            "modules": result["modules"],
+            "names": [name for name in result["loaded"].values() if name != "__main__"],
+            "path": result["path"],
+            "collected": baseline.collected * max(1.0, baseline.processor / seconds),
+        }
+        self._baseline = baseline
         for test, hits in result["lines"]:
             for path, line in hits:
                 baseline.ran.setdefault(path, set()).add(line)
@@ -154,23 +204,187 @@ class Runner:
                     baseline.tests.setdefault((path, line), set()).add(test)
         return baseline
 
-    def passes(self, sources: Mapping[Path, str], tests: frozenset[str]) -> bool:
-        """Whether all of `tests` pass with `sources` in place of the files on disk."""
-        return not self.failing(sources, tests, stop=True)
+    def prepare(self, base: Mapping[Path, str], tries: int) -> None:
+        """Get ready for `tries` tries that all have the changes of `base` in common."""
+        if self._no_server or self._baseline is None:
+            return
+        files = _real(base)
+        first = self._server is None
+        if self._server is not None:
+            if files == self._base or tries < 2:
+                return
+            if self._fork(self._server, files, None)[0] == "fit":
+                return
+            self._server.close()
+        elif tries < 3 and self.runs < 4:
+            return  # over before a server has started
+        self._server = self._start(files)
+        if self._server is not None and first:
+            self._early = self._start({}, early=True)
+            self.still_failing(base, self._baseline.passed)
+            if 2 * len(self._cold) > len(self._baseline.passed):
+                self._server.close()
+                self._server = None
+        self._no_server = self._server is None
+
+    def _start(self, files: dict[str, str | None], early: bool = False) -> Server | None:
+        assert self._baseline is not None and self._timeout is not None
+        work = Path(tempfile.mkdtemp(dir=self._temporary))
+        tests = self._baseline.passed
+        spec = self._spec(work, files, tests)
+        if early:
+            spec |= self._imports
+        else:
+            self._base = files
+        command = self._command(tests, work)
+        if early:
+            command = [self.python, "-m", "zavorra_early"]
+        with self._lock:
+            if self._stopped:
+                raise ZavorraError("stopped")
+            server = Server(command, self.directory, self._environment(work), spec, work, self.jobs)
+        if server.ready(self._timeout):
+            return server
+        server.kill()
+        server.close()
+        return None
+
+    def still_failing(self, sources: Mapping[Path, str], tests: frozenset[str]) -> frozenset[str]:
+        """Those of `tests` that fail every time with `sources`, in whatever process."""
+        files = _real(sources)
+        if self._server is not None and (warm := tests - self._cold):
+            failing = self._spread(self._server, files, warm)
+            failing = failing and self._spread(self._server, files, failing)
+            tests = failing | tests & self._cold
+        if not tests:
+            return tests
+        result, _ = self._run(files, tests, record=False)
+        failing = tests if result is None else tests - frozenset(result["passed"])
+        if self._server is not None:
+            self._cold |= tests - failing
+        return failing
+
+    def watch(
+        self, sources: Mapping[Path, str], tests: frozenset[str], file: Path, lines: list[int],
+        methods: list[str],
+    ) -> dict[str, Any] | None:  # fmt: skip
+        """All that some functions do in `tests`, or None when a test fails.
+
+        They are those that begin on `lines` of `file`, and the `methods` by their name.
+        """
+        assert self._baseline is not None
+        if sum(self._baseline.times.get(test, 0) for test in tests) > MAX_WATCH:
+            return None
+        files = _real(sources)
+        watch = {"files": {os.path.realpath(file): lines}, "methods": methods}
+        if self._early is not None and not tests & self._cold:
+            _, result = self._fork(self._early, files, tests, watch=watch)
+        else:
+            result, _ = self._run(files, tests, record=False, watch=watch)
+        if result is None or not tests <= frozenset(result["passed"]):
+            return None
+        return result
+
+    def _spread(
+        self, server: Server, files: dict[str, str | None], tests: frozenset[str]
+    ) -> frozenset[str]:
+        """The tests that fail in some forks at the same time."""
+        jobs = min(self.jobs, len(tests))
+        groups = [frozenset(sorted(tests)[n::jobs]) for n in range(jobs)]
+        with ThreadPoolExecutor(jobs) as pool:
+            done = list(pool.map(lambda group: self._fork(server, files, group), groups))
+        passed = {test for _, result in done if result is not None for test in result["passed"]}
+        return tests - passed
+
+    def _fork(
+        self, server: Server, files: dict[str, str | None], tests: frozenset[str] | None,
+        stop: bool = False, watch: dict[str, Any] | None = None,
+    ) -> tuple[str, dict[str, Any] | None]:  # fmt: skip
+        """A try in a fork of the server, or only whether it could do it, without `tests`."""
+        assert self._baseline is not None
+        work = Path(tempfile.mkdtemp(dir=self._temporary))
+        spec = self._spec(work, files, tests or frozenset(), stop)
+        spec["watch"] = watch
+        busy = self._processors() * (10 if watch else 1)  # all that it notes takes time
+        times = {test: self._baseline.times.get(test, 0) for test in tests or ()}
+        needed = (sum(times.values()) + self._baseline.setup) * (10 if watch else 1)
+        if server is self._early:
+            needed += self._baseline.collected
+            spec["arguments"] = self._command(tests, work, stop)[3:]
+        spec["times"] = {test: round(time * busy, 3) for test, time in times.items() if time > 0.01}
+        spec["setup"] = self._baseline.setup * busy
+        spec["timeout"] = 5 + 10 * needed
+        spec["ask"] = tests is None
+        path = work / "spec.json"
+        path.write_text(json.dumps(spec), encoding="utf-8")
+        done = server.ask(path, spec["timeout"])
+        if self._stopped:
+            raise ZavorraError("stopped")
+        self.runs += done in {"ended", "timeout"}
+        out = Path(spec["out"])
+        result = json.loads(out.read_text(encoding="utf-8")) if out.exists() else None
+        if result is None and (now := work / "now").exists():
+            self._endless[now.read_bytes().rstrip(b"\0").decode()] = None
+        shutil.rmtree(work, ignore_errors=True)
+        return done, result
+
+    def _processors(self) -> float:
+        """How many the tests keep busy."""
+        assert self._baseline is not None
+        return max(1.0, self._baseline.processor / self._baseline.seconds)
+
+    def passes(
+        self, sources: Mapping[Path, str], tests: frozenset[str], inside: bool = True
+    ) -> bool:
+        """Whether all of `tests` pass with `sources` in place of the files on disk.
+
+        `inside` tells that only functions change, which is all that a server can do fast.
+        """
+        return not self.failing(sources, tests, stop=True, inside=inside)
 
     def failing(
-        self, sources: Mapping[Path, str], tests: frozenset[str], stop: bool = False
-    ) -> frozenset[str]:
-        files: dict[str, str | None] = {os.path.realpath(p): s for p, s in sources.items()}
+        self, sources: Mapping[Path, str], tests: frozenset[str], stop: bool = False,
+        inside: bool = False,
+    ) -> frozenset[str]:  # fmt: skip
+        """The tests that do not pass.
+
+        With `stop` it is a try: it ends at the first one, and a fork can do it. Otherwise it
+        is the last word on them, from a process that has nothing to do with the others.
+        """
+        files = _real(sources)
+        failed: frozenset[str] = frozenset()
+        warm = tests - self._cold
+        for server in (self._server if inside else None, self._early):
+            if server is None or not stop or not warm:
+                continue
+            done, result = self._fork(server, files, warm, stop)
+            if done == "invalid":
+                return tests
+            if done in {"ended", "timeout"}:
+                failed = self._judge(result, warm, stop)
+                tests &= self._cold
+                if failed or not tests:
+                    return failed
+                break
         result, _ = self._run(files, tests, record=False, stop=stop)
+        return self._judge(result, tests, stop)
+
+    def _judge(
+        self, result: dict[str, Any] | None, tests: frozenset[str], stop: bool
+    ) -> frozenset[str]:
         if result is None:
             return tests
         for test in result["not_passed"][:5]:
             self._first.pop(test, None)
             self._first[test] = None
         if stop:
-            self.blamed.update([*result["not_passed"][:5], *result["missing"][:5]])
+            self._blamed.update([*result["not_passed"][:5], *result["missing"][:5]])
         return tests - frozenset(result["passed"])
+
+    def blamed(self) -> frozenset[str]:
+        """The tests that made a try fail since the last time this was asked."""
+        blamed, self._blamed = frozenset(self._blamed), set()
+        return blamed
 
     def unsteady(self, tests: frozenset[str]) -> tuple[frozenset[str], frozenset[str]]:
         """Which of `tests` do not pass on the change as it is, and which are not even there."""
@@ -186,36 +400,20 @@ class Runner:
         tests: frozenset[str] | None,
         record: bool,
         stop: bool = False,
+        watch: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any] | None, str]:
         self.runs += 1
         work = Path(tempfile.mkdtemp(dir=self._temporary))
-        out = work / "out.json"
-        children = work / "children"
-        children.mkdir()
-        spec = {
-            "files": files,
-            "tests": None if tests is None else sorted(tests),
-            "first": [*reversed(list(self._first)), *self._changed_tests] if stop else [],
-            "record": record,
-            "memory": self._memory,
-            "out": str(out),
-            "children": str(children),
-        }
+        spec = self._spec(work, files, tests, stop, record)
+        spec["watch"] = watch
+        timeout = self._timeout
+        if self._baseline is not None and timeout is not None:
+            timeout *= 3 if watch else 1
+            spec["cpu"] = timeout * self._processors()
+        out, children = Path(spec["out"]), Path(spec["children"])
         (work / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
-        path = os.environ.get("PYTHONPATH")
-        env = {
-            "PYTHONHASHSEED": "0",
-            # What Hypothesis learns from broken code is not worth keeping.
-            "HYPOTHESIS_STORAGE_DIRECTORY": str(work / "hypothesis"),
-            **os.environ,
-            "PYTHONPATH": str(_INJECT) + (os.pathsep + path if path else ""),
-            "ZAVORRA_SPEC": str(work / "spec.json"),
-        }
-        command = [
-            self.python, "-m", "pytest", "-q", "-p", "zavorra_plugin", *self._config,
-            *self._where(tests), *self._flags, f"--maxfail={int(stop)}",
-            "-o", f"cache_dir={work / 'cache'}", f"--basetemp={work / 'tmp'}",
-        ]  # fmt: skip
+        command = self._command(tests, work, stop)
+        env = self._environment(work)
         log = work / "log"
         with log.open("wb") as stream:
             with self._lock:
@@ -227,7 +425,7 @@ class Runner:
                 )  # fmt: skip
                 self._running.add(process)
             try:
-                process.wait(self._timeout)
+                process.wait(timeout)
             except BaseException as error:
                 _kill(process)
                 if not isinstance(error, subprocess.TimeoutExpired):
@@ -243,9 +441,48 @@ class Runner:
             for child in children.glob("*.json"):
                 extra = json.loads(child.read_text(encoding="utf-8"))
                 result["lines"].extend(extra["lines"].items())
-                result["loaded"].extend(extra["loaded"])
+                result["loaded"] = extra["loaded"] | result["loaded"]
         shutil.rmtree(work, ignore_errors=True)
         return result, output
+
+    def _spec(
+        self, work: Path, files: dict[str, str | None], tests: frozenset[str] | None,
+        stop: bool = False, record: bool = False,
+    ) -> dict[str, Any]:  # fmt: skip
+        children = work / "children"
+        children.mkdir()
+        return {
+            "files": files,
+            "changed": self._changed,
+            "tests": None if tests is None else sorted(tests),
+            "first": [*reversed(list(self._first)), *self._changed_tests] if stop else [],
+            "last": list(self._endless) if stop else [],
+            "maxfail": int(stop),
+            "record": record,
+            "memory": self._memory,
+            "cpu": 0,
+            "out": str(work / "out.json"),
+            "children": str(children),
+        }
+
+    def _environment(self, work: Path) -> dict[str, str]:
+        path = os.environ.get("PYTHONPATH")
+        return {
+            "PYTHONHASHSEED": "0",
+            # What Hypothesis learns from broken code is not worth keeping.
+            "HYPOTHESIS_STORAGE_DIRECTORY": str(work / "hypothesis"),
+            **os.environ,
+            "PYTHONPATH": str(_INJECT) + (os.pathsep + path if path else ""),
+            "ZAVORRA_SPEC": str(work / "spec.json"),
+        }
+
+    def _command(self, tests: frozenset[str] | None, work: Path, stop: bool = False) -> list[str]:
+        return [
+            self.python, "-m", "pytest", "-q", "-p", "zavorra_plugin", *self._config,
+            *self._where(tests), *self._flags, f"--maxfail={int(stop)}",
+            *(["--tb=native"] if self._baseline else []),  # much faster, and nobody reads it
+            "-o", f"cache_dir={work / 'cache'}", f"--basetemp={work / 'tmp'}",
+        ]  # fmt: skip
 
     def _where(self, tests: frozenset[str] | None) -> list[str]:
         """Collect only the files the tests are in, unless the user chose what to run."""
@@ -256,6 +493,10 @@ class Runner:
         if len(files) > 200 or not all((rootdir / file).is_file() for file in files):
             return []
         return [str(rootdir / file) for file in files]
+
+
+def _real(sources: Mapping[Path, str]) -> dict[str, str | None]:
+    return {os.path.realpath(path): source for path, source in sources.items()}
 
 
 def _kill(process: subprocess.Popen[bytes]) -> None:

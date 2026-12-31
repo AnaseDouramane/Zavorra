@@ -8,14 +8,18 @@ the project's own interpreter.
 import atexit
 import json
 import os
+import signal
 import sys
+import time
 import uuid
 from importlib.machinery import SourceFileLoader
 
 current = ""  # the test that is running
 lines = {}  # test -> {(file, line)}
-loaded = set()
+loaded = {}  # real path -> the name of the module
 spec = {}
+compiled = {}  # real path -> [(loader, code)], for a server
+started = set()  # functions of theirs that ran while the tests were collected
 _tool = None
 
 
@@ -28,23 +32,32 @@ def install():
     global current
     current = os.environ.get("ZAVORRA_TEST", "")
     _limit_memory(spec["memory"])
-    files = spec["files"]  # real path -> replacement source, or null for the file as it is
-    names = {os.path.basename(path) for path in files}
+    limit_time(spec["cpu"])
     original = SourceFileLoader.get_code
+    # All that change: the forks of a server can have others than it started with.
+    names = {os.path.basename(path) for path in (*spec["files"], *spec.get("changed", ()))}
 
     def get_code(self, fullname):
         path = self.get_filename(fullname)
         if os.path.basename(path) not in names:
             return original(self, fullname)
         real = os.path.realpath(path)
-        if real not in files:
+        files = spec["files"]  # real path -> other source, or null for the file as it is
+        if real not in files and real not in spec.get("changed", ()):
             return original(self, fullname)
-        source = files[real]
+        source = files.get(real)
         # Text needs no coding line; the bytes of the file go through its own.
         code = self.source_to_code(self.get_data(path) if source is None else source, path)
-        loaded.add(real)
+        loaded[real] = fullname
         if spec["record"]:
             _watch(code, real)
+        elif spec.get("watch"):
+            import zavorra_watch
+
+            zavorra_watch.watch(code, spec["watch"]["files"].get(real, ()))
+        elif spec.get("serve"):
+            compiled.setdefault(real, []).append((self, code))
+            _note_starts(code)
         return code
 
     def exec_module(self, module, run=SourceFileLoader.exec_module):
@@ -55,8 +68,10 @@ def install():
     SourceFileLoader.get_code = get_code
     SourceFileLoader.exec_module = exec_module
     if spec["record"]:
-        _start()
+        _start(sys.monitoring.events.LINE, _line)
         atexit.register(_save_child)
+    elif spec.get("serve"):
+        _start(sys.monitoring.events.PY_START, _note_start)
 
 
 def _leave_to_python(hook):
@@ -84,6 +99,24 @@ def _limit_memory(size):
         pass  # not on this system
 
 
+def limit_time(seconds):
+    """A loop without end uses the processor all the time, on a busy machine too."""
+    try:
+        import resource
+
+        _, hard = resource.getrlimit(resource.RLIMIT_CPU)
+        limit = int(seconds) + 1
+        if seconds and (hard == resource.RLIM_INFINITY or limit < hard):
+            resource.setrlimit(resource.RLIMIT_CPU, (limit, hard))
+    except (ImportError, OSError, ValueError):
+        pass  # not on this system
+
+
+def processor_time():
+    times = os.times()
+    return times.user + times.system + times.children_user + times.children_system
+
+
 def memory_needed():
     """A limit that the tests stay well under when all of the change is there."""
     try:
@@ -102,14 +135,14 @@ def memory_needed():
     return max(needed, 2 * 1024 * reserved)
 
 
-def _start():
+def _start(event, callback):
     global _tool
     monitoring = sys.monitoring
     for tool in (4, 3):
         if monitoring.get_tool(tool) is None:
             _tool = tool
             monitoring.use_tool_id(tool, "zavorra")
-            monitoring.register_callback(tool, monitoring.events.LINE, _line)
+            monitoring.register_callback(tool, event, callback)
             return
 
 
@@ -133,9 +166,66 @@ def _line(code, line):
     return sys.monitoring.DISABLE
 
 
+def _note_starts(code):
+    for const in code.co_consts if _tool is not None else ():
+        if hasattr(const, "co_code"):
+            if const.co_flags & 1:  # a function; what is inside runs after it
+                sys.monitoring.set_local_events(_tool, const, sys.monitoring.events.PY_START)
+            else:
+                _note_starts(const)
+
+
+def _note_start(code, offset):
+    started.add(code)
+    return sys.monitoring.DISABLE
+
+
+def stop_noting_starts():
+    global _tool
+    if _tool is not None:
+        sys.monitoring.free_tool_id(_tool)
+        _tool = None
+
+
+forked = False
+
+
+def become(new):
+    """What a fork has to do, in place of what the server it comes from had to."""
+    global forked
+    forked = True
+    spec.clear()
+    spec.update(new)
+    loaded.clear()
+    work = os.path.dirname(spec["out"])
+    os.environ["ZAVORRA_SPEC"] = os.path.join(work, "spec.json")
+    os.environ["ZAVORRA_PID"] = str(os.getpid())
+    os.environ["HYPOTHESIS_STORAGE_DIRECTORY"] = os.path.join(work, "hypothesis")
+    # A fork ends at once, so what it leaves behind goes with the rest of this folder.
+    os.environ["TMPDIR"] = os.path.join(work, "t")
+    os.mkdir(os.environ["TMPDIR"])
+    if "tempfile" in sys.modules:
+        sys.modules["tempfile"].tempdir = None
+    limit_each_test()
+
+
+_now = None  # where to write the name of the running test, for when it never ends
+
+
+def limit_each_test():
+    global _now
+    path = os.path.join(os.path.dirname(spec["out"]), "now")
+    _now = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+
+
 def start_test(nodeid):
     global current
     current = nodeid
+    if _now is not None:
+        os.pwrite(_now, nodeid.encode().ljust(1000, b"\0"), 0)
+        limit = 0.3 + 8 * (spec["times"].get(nodeid, 0) + spec["setup"])
+        limit_time(time.process_time() + limit + 1)  # if the test has a use for the signal
+        signal.setitimer(signal.ITIMER_PROF, limit)
     os.environ["ZAVORRA_TEST"] = nodeid.replace("\0", "")
     if _tool is not None:
         sys.monitoring.restart_events()
@@ -150,7 +240,7 @@ def _save_child():
 def save(path, extra):
     payload = {
         "lines": {test: sorted(hits) for test, hits in lines.items()},
-        "loaded": sorted(loaded),
+        "loaded": loaded,
         **extra,
     }
     with open(path + ".part", "w", encoding="utf-8") as f:

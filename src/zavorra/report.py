@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import difflib
 import json
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from zavorra.changes import Change
+from zavorra.effects import NEVER, NOTHING, UNCHECKED, UNKNOWN, WORK, Effect
 from zavorra.pieces import FilePieces, Piece
 from zavorra.search import Search
 
@@ -17,6 +19,16 @@ UNUSED = "no test fails without it"
 REASONS = {
     "if": "tests pass without the condition",
     "try": "tests pass without the try",
+}
+EFFECTS = {
+    NOTHING: "tests run it, and it changes nothing",
+    WORK: "same results without it, with more work",
+}
+KINDS = {  # for the last lines, with the number of lines of each kind
+    NOTHING: "change nothing in the tests that run them",
+    WORK: "only save work",
+    UNCHECKED: "change something that no test checks",
+    NEVER: "never run in a test",
 }
 
 
@@ -29,6 +41,9 @@ class Finding:
     code: str
     kind: str
     reason: str
+    effect: str = UNKNOWN
+    detail: str = ""  # what changes without it
+    test: str = ""  # one where that can be seen
 
 
 @dataclass
@@ -43,6 +58,8 @@ class Result:
     encodings: dict[str, str] = field(default_factory=dict)
     not_judged: list[str] = field(default_factory=list)  # files that no test imports
     left_out: list[str] = field(default_factory=list)  # tests that do not pass every time
+    complete: bool = True  # not stopped before the end
+    passing: list[str] = field(default_factory=list)  # the tests that pass without the lines
 
     @property
     def percent(self) -> float:
@@ -50,7 +67,11 @@ class Result:
 
 
 def summarize(
-    change: Change, files: list[FilePieces], search: Search, tests: int, runs: int
+    change: Change,
+    files: list[FilePieces],
+    search: Search,
+    effects: Mapping[Piece, Effect],
+    runs: int,
 ) -> Result:
     findings: list[Finding] = []
     sources: dict[str, tuple[str, str]] = {}
@@ -67,30 +88,51 @@ def summarize(
             lines = (piece.deleted & parts.judged) - seen
             seen |= lines
             if lines:
-                findings.append(_finding(piece, len(lines), search))
+                findings.append(_finding(piece, len(lines), search, effects.get(piece)))
         unneeded += len(seen)
     judged = sum(len(parts.judged) for parts in files)
     encodings = {parts.file.name: parts.file.encoding for parts in files}
-    return Result(change.description, judged, unneeded, tests, runs, findings, sources, encodings)
+    return Result(
+        change.description, judged, unneeded, len(search.tests), runs, findings, sources, encodings,
+        left_out=sorted(search.dropped), complete=search.complete,
+        passing=sorted(search.tests),
+    )  # fmt: skip
 
 
-def _finding(piece: Piece, lines: int, search: Search) -> Finding:
+def _finding(piece: Piece, lines: int, search: Search, effect: Effect | None) -> Finding:
+    effect = effect or Effect(NEVER if search.never_ran(piece) else UNKNOWN)
     if piece.kind == "delete" or (piece.kind == "try" and search.never_ran(piece)):
         reason = NEVER_RUNS if search.never_ran(piece) else UNNOTICED if piece.scope else UNUSED
         if piece.kind == "try":
             reason = "no test makes it catch anything"
     else:
         reason = REASONS[piece.kind]
+    if effect.kind == UNCHECKED:
+        reason = f"no test checks: {effect.detail}"
+    reason = EFFECTS.get(effect.kind, reason)
     start = min(n for n in piece.deleted if n >= piece.start)
     code = piece.file.lines[start - 1].strip()
     # Around the body of an `if` only its first line goes, unless there is an `else`.
     end = start if piece.kind == "if" and lines == 1 else piece.end
-    return Finding(piece.file.name, piece.start, end, lines, code, piece.kind, reason)
+    return Finding(
+        piece.file.name,
+        piece.start,
+        end,
+        lines,
+        code,
+        piece.kind,
+        reason,
+        effect.kind,
+        effect.detail,
+        effect.test,
+    )
 
 
 def as_text(result: Result, style: Callable[[str, str], str]) -> str:
     out: list[str] = []
     if not result.findings:
+        if not result.complete:
+            return "Nothing found until it was stopped."
         return f"All {result.judged} lines of code you added are needed by a test."
     file = None
     wide = max(len(_place(f)) for f in result.findings)
@@ -104,9 +146,21 @@ def as_text(result: Result, style: Callable[[str, str], str]) -> str:
     out += [
         "",
         f"{style('bold', headline)} can go and all {result.tests} tests still pass.",
+        *_kinds(result),
         "Each is code you do not need, or a test you do not have.",
     ]
+    if not result.complete:
+        out.append("This is what was found until it was stopped: there can be more.")
     return "\n".join(out)
+
+
+def _kinds(result: Result) -> list[str]:
+    count: Counter[str] = Counter()
+    for finding in result.findings:
+        count[finding.effect] += finding.lines
+    known = [(count[kind], text) for kind, text in KINDS.items() if count[kind]]
+    wide = max((len(str(number)) for number, _ in known), default=0)
+    return [f"  {number:>{wide}} {text}" for number, text in known]
 
 
 def _place(finding: Finding) -> str:
@@ -126,6 +180,7 @@ def as_json(result: Result) -> str:
             "findings": [vars(finding) for finding in result.findings],
             "not_judged": result.not_judged,
             "tests_left_out": result.left_out,
+            "complete": result.complete,
         },
         indent=2,
     )

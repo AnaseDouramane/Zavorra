@@ -208,8 +208,8 @@ def test_windows_line_ends_stay(app):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="no such signals")
-@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
-def test_stopping_is_quick_and_leaves_nothing(app, tmp_path_factory, signum):
+@pytest.mark.parametrize(("signum", "code"), [(signal.SIGINT, 0), (signal.SIGTERM, 130)])
+def test_stopping_is_quick_and_leaves_nothing(app, tmp_path_factory, signum, code):
     app.write("app.py", IDLE)
     app.write(
         "test_app.py",
@@ -230,7 +230,7 @@ def test_stopping_is_quick_and_leaves_nothing(app, tmp_path_factory, signum):
             break
     time.sleep(1)
     process.send_signal(signum)
-    assert process.wait(10) == 130
+    assert process.wait(10) == code
     assert not list(temporary.iterdir())
 
 

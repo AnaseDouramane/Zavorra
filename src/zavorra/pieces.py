@@ -16,6 +16,7 @@ import tokenize
 from collections import Counter
 from collections.abc import Iterable, Iterator, Set
 from dataclasses import dataclass, field
+from functools import cached_property
 
 from zavorra.changes import ChangedFile
 from zavorra.meaning import (
@@ -31,6 +32,9 @@ from zavorra.meaning import (
 )
 
 _RETURN_NONE = ast.dump(ast.Return(ast.Constant(None)))
+_BINDS = re.compile(r"=|\b(import|def|class|as|for|case|global|nonlocal|type|del)\b")
+WORD = re.compile(r"[^\W\d]\w*")
+_FAR = re.compile(r"\b(global|nonlocal|import \*)")
 _JUMPS = (ast.Return, ast.Raise, ast.Continue, ast.Break)
 
 
@@ -47,6 +51,17 @@ class Piece:
     names: frozenset[str] = frozenset()
     definition: bool = False
     children: list[Piece] = field(default_factory=list)
+
+    @cached_property
+    def binds(self) -> bool:
+        """Whether it may give a value to a name that the rest uses."""
+        return any(_BINDS.search(self.file.lines[n - 1]) for n in self.deleted)
+
+    @cached_property
+    def words(self) -> frozenset[str]:
+        return frozenset(
+            word for n in self.deleted for word in WORD.findall(self.file.lines[n - 1])
+        )
 
     def walk(self) -> Iterator[Piece]:
         yield self
@@ -74,6 +89,8 @@ class FilePieces:
         # Lines that were not there before, not even in another form.
         self.new = self.code & file.added - _edited(file)
         self._undefined = undefined_names(file.source)
+        self._undefined_in: dict[tuple[int, int], set[str] | None] = {}  # function -> names
+        self._reaches_far = _FAR.search(file.source) is not None
         self._new_definitions = self._find_new_definitions()
         # Those a test could care about.
         self.judged = self.new - self._same_as_before(moved)
@@ -84,8 +101,12 @@ class FilePieces:
 
     # What a piece of source looks like without some pieces
 
-    def render(self, pieces: Iterable[Piece]) -> str | None:
-        """The source without `pieces`, or None when that is not valid Python."""
+    def render(self, pieces: Iterable[Piece], blank: bool = False) -> str | None:
+        """The source without `pieces`, or None when that is not valid Python.
+
+        With `blank`, nobody has checked that, and there are empty lines in their place: the
+        rest keeps its line numbers, so the code of every other function is exactly the same.
+        """
         pieces = list(pieces)
         gone = {n for piece in pieces for n in piece.deleted}
         dedent: dict[int, int] = {}
@@ -107,25 +128,58 @@ class FilePieces:
         for n, line in enumerate(self.file.lines, 1):
             if n in insert:
                 result.append(insert[n])
+                if blank:
+                    continue
             if n in gone:
+                if blank:
+                    result.append("")
                 continue
             columns = dedent.get(n, 0)
             if columns and n not in self._strings:
                 line = line[min(columns, len(line) - len(line.lstrip())) :]
             result.append(line)
-        if self.file.lines[-2:] != ["", ""]:
+        if not blank and self.file.lines[-2:] != ["", ""]:
             while result[-2:] == ["", ""]:
                 result.pop()
         source = "\n".join(result)
+        if blank:
+            return source  # whoever runs it finds out
         try:
             compile(source, self.file.name, "exec", dont_inherit=True)
         except (SyntaxError, ValueError):
             return None
         return source
 
-    def leaves_undefined(self, source: str) -> bool:
-        """Whether something still uses a name that is gone, even if no test gets there."""
-        return bool(undefined_names(source) - self._undefined)
+    def leaves_undefined(self, source: str, new: Iterable[Piece] | None = None) -> bool:
+        """Whether something still uses a name that is gone, even if no test gets there.
+
+        `new` are the pieces to look at, in a `source` that has the lines where they were:
+        without the others, it left nothing undefined.
+        """
+        if new is not None and not any(self._may_leave_undefined(source, piece) for piece in new):
+            return False
+        try:
+            return bool(undefined_names(source) - self._undefined)
+        except (SyntaxError, ValueError):
+            return True
+
+    def _may_leave_undefined(self, source: str, piece: Piece) -> bool:
+        """A look at one function, or for one name: much faster, and never wrong with "no"."""
+        if not piece.binds:
+            return False
+        if self._reaches_far:
+            return True
+        if piece.scope is None:
+            if piece.kind != "delete" or not piece.names:
+                return True
+            names = "|".join(map(re.escape, piece.names))
+            return re.search(rf"(?<![.\w])(?:{names})\b", source) is not None
+        start, end = piece.scope
+        if piece.scope not in self._undefined_in:
+            self._undefined_in[piece.scope] = _undefined_in(self.file.lines[start - 1 : end])
+        before = self._undefined_in[piece.scope]
+        after = _undefined_in(source.split("\n")[start - 1 : end])
+        return before is None or after is None or not after <= before | self._undefined
 
     def _is_gone(self, start: int, end: int, gone: set[int]) -> bool:
         return all(n in gone for n in range(start, end + 1) if n in self.code)
@@ -449,11 +503,27 @@ def _string_lines(source: str) -> frozenset[int]:
     return frozenset(inside)
 
 
+def _undefined_in(lines: list[str]) -> set[str] | None:
+    """The names that a function gets from around it, or None when it is not valid."""
+    try:
+        return undefined_names("\n".join(["if 1:" if lines[0][:1].isspace() else "", *lines]))
+    except (SyntaxError, ValueError):
+        return None
+
+
 def _defined(node: ast.stmt) -> frozenset[str]:
     if isinstance(node, Definition):
         return frozenset({node.name})
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         return frozenset((a.asname or a.name).split(".")[0] for a in node.names)
-    return frozenset(
-        n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
-    )
+    names: set[str] = set()
+    for n in ast.walk(node):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+            names.add(n.id)
+        elif isinstance(n, (*Definition, ast.Import, ast.ImportFrom)):
+            names |= _defined(n)
+        elif isinstance(n, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and n.name:
+            names.add(n.name)
+        elif isinstance(n, ast.MatchMapping) and n.rest:
+            names.add(n.rest)
+    return frozenset(names)

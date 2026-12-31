@@ -117,11 +117,15 @@ def decode(data: bytes) -> tuple[str, str]:
     return data.decode(encoding), encoding
 
 
-def read_change(directory: Path, base: str | None = None) -> Change:
+def read_root(directory: Path) -> Path:
     top = _succeeds(directory, "rev-parse", "--show-toplevel")
     if top is None:
         raise ZavorraError("not a git repository: Zavorra needs git to know what changed")
-    root = Path(top)
+    return Path(top)
+
+
+def read_change(directory: Path, base: str | None = None) -> Change:
+    root = read_root(directory)
     commit, description = _choose_base(root, base)
 
     hunks: dict[str, list[Hunk]] = {}
