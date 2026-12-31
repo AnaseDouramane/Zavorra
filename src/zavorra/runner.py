@@ -31,6 +31,7 @@ SEED = "0"  # for the order of sets
 PROBE_SECONDS = 1.5  # seconds to look for a call in which a piece matters
 PROBE_TESTS = 3  # tests to start from
 MAX_WATCH = 60.0  # seconds of tests, too many to run them again and again
+WATCHED_TESTS = 500  # more than these say little that is new
 _PROBE = """
 import json, sys
 from importlib.util import find_spec
@@ -327,9 +328,14 @@ class Runner:
     ) -> dict[str, Any] | None:  # fmt: skip
         """All that some functions do in `tests`, or None when a test fails.
 
-        They are those that begin on `lines` of `file`, and the `methods` by their name.
+        They are those that begin on `lines` of `file`, and the `methods` by their name. Of many
+        tests, only some run, from all over the list.
         """
         assert self._baseline is not None
+        if len(tests) > WATCHED_TESTS:
+            step = len(tests) / WATCHED_TESTS
+            in_order = sorted(tests)
+            tests = frozenset(in_order[int(n * step)] for n in range(WATCHED_TESTS))
         if sum(self._baseline.times.get(test, 0) for test in tests) > MAX_WATCH:
             return None
         files = _real(sources)

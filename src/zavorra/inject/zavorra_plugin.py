@@ -101,12 +101,15 @@ def _start_afresh(session):
     work = os.path.dirname(overlay.spec["out"])
     config = session.config
     # Its files have one position, that of the server and all of its forks.
+    # A project can turn any of these off.
     capture = config.pluginmanager.getplugin("capturemanager")
-    capture.stop_global_capturing()
-    capture.start_global_capturing()
-    factory = config._tmp_path_factory
-    factory._given_basetemp = type(config.rootpath)(work, "tmp")
-    factory._basetemp = None
+    if capture is not None:
+        capture.stop_global_capturing()
+        capture.start_global_capturing()
+    factory = getattr(config, "_tmp_path_factory", None)
+    if factory is not None:
+        factory._given_basetemp = type(config.rootpath)(work, "tmp")
+        factory._basetemp = None
     cache = getattr(config, "cache", None)
     if cache is not None:
         cache._cachedir = type(config.rootpath)(work, "cache")

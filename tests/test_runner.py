@@ -1,3 +1,4 @@
+import os
 import sys
 import time
 
@@ -58,3 +59,21 @@ def test_a_function_without_lines_to_judge_is_only_seen_to_run(project, runner):
     baseline = runner.baseline([app], judged={app: {2}})
     lines = {line for (_, line), tests in baseline.tests.items() if tests == baseline.passed}
     assert lines == {2, 3, 6}
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs forks")
+@pytest.mark.parametrize("plugins", ["tmpdir", "capture", "cacheprovider", "terminal"])
+def test_forks_work_without_some_plugins_of_pytest(project, runner, plugins):
+    project.write("pytest.ini", f"[pytest]\npythonpath = .\naddopts = -p no:{plugins}\n")
+    app = project.root / "app.py"
+    baseline = runner.baseline([app])
+    assert len(baseline.passed) == 2
+    runner.prepare({app: project.read("app.py")}, 99)
+    assert runner.is_fast({app: "def f():\n    return 1\n"})
+    assert (
+        runner.seen_failing({app: "def f():\n    return 1\n"}, baseline.passed) == baseline.passed
+    )
+    assert not runner.seen_failing({app: "def f():\n    return 0.0\n"}, baseline.passed)
+    before = runner.runs
+    assert runner.passes({app: "def f():\n    return 0.0\n"}, baseline.passed)
+    assert runner.runs == before + 1
