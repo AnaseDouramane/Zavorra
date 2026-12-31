@@ -266,3 +266,44 @@ def test_code_that_one_run_cannot_judge(app, capsys, code, check):
     app.write("app.py", f"unused = 1\n{code}\n\n{F}")
     app.write("test_app.py", f"import app\n\ndef test():\n    assert app.f(1) == 1 and {check}\n")
     assert found(capsys) == [("app.py", 1, 1)]
+
+
+def test_a_removal_that_only_luck_allows(app, capsys):
+    """Without the sort, the order of the set is right with one hash seed and not with another."""
+
+    def order(names, seed):
+        code = f"print(*{{{', '.join(map(repr, names))}}})"
+        env = {**os.environ, "PYTHONHASHSEED": seed}
+        done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+        return done.stdout.split()
+
+    names = next(
+        names
+        for n in range(100)
+        if order(names := [f"a{n}", f"b{n}"], "0") == names != order(names, "1")
+    )
+    app.write(
+        "app.py",
+        f"{F}\n\ndef names():\n    found = list({set(names)!r})\n    found.sort()\n"
+        "    return found\n",
+    )
+    app.write("test_app.py", f"import app\n\ndef test():\n    assert app.names() == {names}\n")
+    assert found(capsys) == []
+
+
+def test_tests_that_look_at_the_disk_are_named(app, capsys):
+    app.write(
+        "test_app.py",
+        "import subprocess, sys\nfrom pathlib import Path\nimport app\n\n"
+        "def test_f():\n    assert app.f(1) == 1\n\n"
+        "def test_reads():\n    assert 'def f' in Path(app.__file__).read_text()\n\n"
+        "def test_starts():\n    subprocess.run([sys.executable, '-I', '-c', ''], check=True)\n\n"
+        "def test_starts_and_is_seen():\n    subprocess.run([sys.executable, '-c', ''])\n",
+    )
+    assert main(["--json"]) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out)["tests_not_seen"] == [
+        "test_app.py::test_reads",
+        "test_app.py::test_starts",
+    ]
+    assert "test_app.py::test_reads" in err

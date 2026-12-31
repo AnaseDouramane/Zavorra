@@ -322,3 +322,12 @@ def test_a_time_limit_gives_what_was_found_until_then(project, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["complete"] is False
     assert "def unused():" in [finding["code"] for finding in result["findings"]]
+
+
+def test_annotations_in_github_actions(changed, capsys, monkeypatch):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    main([])
+    out = capsys.readouterr().out
+    assert (
+        "::notice file=app.py,line=13,endLine=14,title=No test needs this::No test runs it" in out
+    )

@@ -72,27 +72,37 @@ def passing(tree: Path, python: Path, args: list[str]) -> set[str]:
         [x for x in c if x.tag in {"failure", "error", "skipped"}]) == 0}  # fmt: skip
 
 
+class Skipped(Exception):
+    pass
+
+
+def check_out(tree: Path, name: str, spec: dict[str, list[str]], sha: str) -> Path:
+    """The project as it was, in an environment of its own. Returns its Python."""
+    if not tree.exists():
+        run("git", "worktree", "add", "-f", "--detach", tree, sha, cwd=WORK / name)
+    run("git", "checkout", "-q", "-f", sha, cwd=tree)
+    judged = sum(len(parts.judged) for parts in split(read_change(tree, "HEAD^")))
+    if not SMALLEST <= judged <= LARGEST:
+        raise Skipped(f"{judged} lines")
+    python = tree / ".venv/bin/python"
+    run("uv", "venv", "-q", "-p", "3.13", ".venv", cwd=tree)
+    # The packages of the day the commit was made.
+    day = run("git", "log", "-1", "--format=%cI", cwd=tree).stdout.strip()
+    done = run(
+        "uv", "pip", "install", "-q", "-p", python, "--exclude-newer", day, *spec["install"],
+        cwd=tree,
+    )  # fmt: skip
+    if done.returncode:
+        raise Skipped("install: " + done.stderr[-300:])
+    return python
+
+
 def measure(name: str, spec: dict[str, list[str]], group: str, sha: str) -> dict[str, object]:
     record: dict[str, object] = {"project": name, "group": group, "commit": sha}
     tree = WORK / "trees" / f"{name}-{sha[:10]}"
     repository = WORK / name
     try:
-        if not tree.exists():
-            run("git", "worktree", "add", "-f", "--detach", tree, sha, cwd=repository)
-        run("git", "checkout", "-q", "-f", sha, cwd=tree)
-        judged = sum(len(parts.judged) for parts in split(read_change(tree, "HEAD^")))
-        if not SMALLEST <= judged <= LARGEST:
-            return {**record, "skipped": f"{judged} lines"}
-        python = tree / ".venv/bin/python"
-        run("uv", "venv", "-q", "-p", "3.13", ".venv", cwd=tree)
-        # The packages of the day the commit was made.
-        day = run("git", "log", "-1", "--format=%cI", cwd=tree).stdout.strip()
-        done = run(
-            "uv", "pip", "install", "-q", "-p", python, "--exclude-newer", day, *spec["install"],
-            cwd=tree,
-        )  # fmt: skip
-        if done.returncode:
-            return {**record, "skipped": "install: " + done.stderr[-300:]}
+        python = check_out(tree, name, spec, sha)
         args = spec.get("pytest", [])
         before = passing(tree, python, args)
         started = time.monotonic()
@@ -119,6 +129,8 @@ def measure(name: str, spec: dict[str, list[str]], group: str, sha: str) -> dict
             missing &= passing(tree, python, args)
         record["broken"] = sorted(missing)
         return record
+    except Skipped as reason:
+        return {**record, "skipped": str(reason)}
     except subprocess.TimeoutExpired:
         return {**record, "skipped": "timeout"}
     finally:

@@ -26,7 +26,7 @@ _same = (
 )  # fmt: skip
 
 
-def serve(channels, early=False):
+def serve(channels, missing=(), early=False):
     """In each fork, return what it has to do. Return None in the server, when it is over."""
     if any(not each.daemon for each in threading.enumerate()[1:]):
         return None  # a fork has none of the threads, and may wait for them for ever
@@ -49,7 +49,7 @@ def serve(channels, early=False):
                 for end in channel:
                     if end not in (requests, replies):
                         os.close(end)
-            return _work(requests, replies, early)
+            return _work(requests, replies, missing, early)
         workers.append(worker)
     for channel in channels:
         for end in channel:
@@ -59,11 +59,11 @@ def serve(channels, early=False):
     return None
 
 
-def _work(requests, replies, early):
+def _work(requests, replies, missing, early):
     def reply(**answer):
         os.write(replies, json.dumps(answer).encode() + b"\n")
 
-    reply(ready=True)
+    reply(ready=True, missing=missing)
     lines = os.fdopen(requests, encoding="utf-8")
     for line in lines:
         path = line.rstrip("\n")
@@ -86,6 +86,14 @@ def _work(requests, replies, early):
             lines.close()
             for function, code in patches:
                 function.__code__ = code
+            if spec["watch"] and not early:
+                import zavorra_watch
+
+                for path, functions in spec["watch"]["files"].items():
+                    for _, module in overlay.compiled.get(path, ()):
+                        zavorra_watch.watch(module, functions)
+                    for _, code in patches:
+                        zavorra_watch.watch_function(code, functions)
             return spec
         reply(child=child)
         ended = _wait(child, spec["timeout"])

@@ -19,7 +19,7 @@ from zavorra.effects import find_effects
 from zavorra.errors import ZavorraError
 from zavorra.meaning import moved
 from zavorra.pieces import FilePieces
-from zavorra.report import Result, as_diff, as_json, as_text, summarize
+from zavorra.report import Result, as_annotations, as_diff, as_json, as_text, summarize
 from zavorra.runner import Runner, find_python
 from zavorra.search import Search
 
@@ -105,6 +105,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stdout.buffer.flush()
     else:
         print(as_text(result, _style))
+        if os.environ.get("GITHUB_ACTIONS") == "true" and result.findings:
+            print(as_annotations(result))
     return int(options.fail_over is not None and result.percent > options.fail_over)
 
 
@@ -221,6 +223,11 @@ def _search(
         _say(f"zavorra: not judged, since no test imports them: {_some(names)}")
     if not any(parts.judged for parts in files):
         return Result(change.description, not_judged=names)
+    if runner.blind:
+        _say(
+            "zavorra: only --apply shows what these tests think, since they read your files or "
+            f"start programs that do: {_some(runner.blind)}"
+        )
     progress = _Progress(runner)
     search = Search(files, baseline, runner, jobs, progress)
     with clock.watch(search):
@@ -233,6 +240,7 @@ def _search(
         )
     result = summarize(change, files, search, effects, runner.runs)
     result.not_judged = names
+    result.not_seen = runner.blind
     return result
 
 

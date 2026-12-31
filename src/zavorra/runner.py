@@ -26,6 +26,7 @@ from zavorra.server import AVAILABLE, Server
 _INJECT = Path(__file__).parent / "inject"
 MIN_TIMEOUT = 20.0
 MIN_MEMORY = 2 * 1024**3
+SEED = "0"  # for the order of sets
 MAX_WATCH = 60.0  # seconds of tests, too many to run them again and again
 _PROBE = """
 import json, sys
@@ -80,11 +81,13 @@ class Runner:
         self.pytest_args = list(pytest_args)
         self.runs = 0
         self._baseline: Baseline | None = None
+        self.blind: list[str] = []  # tests that can look at the files on disk
         self._server: Server | None = None
         self._early: Server | None = None  # does what the other cannot, not as fast
         self._base: dict[str, str | None] = {}  # what the server started with
         self._no_server = not AVAILABLE
         self._cold: frozenset[str] = frozenset()  # tests that a fork gets wrong
+        self._lost: frozenset[str] = frozenset()
         self._changed: list[str] = []
         self._timeout: float | None = None
         self._memory = 0
@@ -178,6 +181,7 @@ class Runner:
             for test in result["passed"]
             if os.path.realpath(Path(result["rootdir"], test.split("::")[0])) in changed
         ]
+        self.blind = sorted(result["blind"])
         skipped = result["skipped"]
         baseline = Baseline(
             frozenset(result["passed"]),
@@ -221,11 +225,32 @@ class Runner:
         self._server = self._start(files)
         if self._server is not None and first:
             self._early = self._start({}, early=True)
-            self.still_failing(base, self._baseline.passed)
-            if 2 * len(self._cold) > len(self._baseline.passed):
+            self._lost = self._server.missing
+            sample = self._sample()
+            self.still_failing(base, sample)
+            if 2 * len(self._cold) > len(sample):
                 self._server.close()
                 self._server = None
         self._no_server = self._server is None
+
+    def _sample(self) -> frozenset[str]:
+        """Tests that reach the change, to see whether a fork gives the same result."""
+        assert self._baseline is not None
+        times = self._baseline.times
+        reached = {test for tests in self._baseline.tests.values() for test in tests}
+        limit = max(2.0, self._baseline.seconds / 10)
+        chosen = set()
+        for test in sorted(reached & self._baseline.passed, key=lambda test: times.get(test, 0)):
+            limit -= times.get(test, 0)
+            if limit < 0:
+                break
+            chosen.add(test)
+        return frozenset(chosen)
+
+    def lost(self) -> frozenset[str]:
+        """Tests that were not there any more when the server collected them. Asked once."""
+        lost, self._lost = self._lost, frozenset()
+        return lost
 
     def _start(self, files: dict[str, str | None], early: bool = False) -> Server | None:
         assert self._baseline is not None and self._timeout is not None
@@ -277,8 +302,11 @@ class Runner:
             return None
         files = _real(sources)
         watch = {"files": {os.path.realpath(file): lines}, "methods": methods}
-        if self._early is not None and not tests & self._cold:
-            _, result = self._fork(self._early, files, tests, watch=watch)
+        for server in (self._server if lines else None, self._early):
+            if server is not None and not tests & self._cold:
+                done, result = self._fork(server, files, tests, watch=watch)
+                if done in {"ended", "timeout"}:
+                    break
         else:
             result, _ = self._run(files, tests, record=False, watch=watch)
         if result is None or not tests <= frozenset(result["passed"]):
@@ -344,7 +372,7 @@ class Runner:
 
     def failing(
         self, sources: Mapping[Path, str], tests: frozenset[str], stop: bool = False,
-        inside: bool = False,
+        inside: bool = False, seed: str = SEED,
     ) -> frozenset[str]:  # fmt: skip
         """The tests that do not pass.
 
@@ -366,7 +394,7 @@ class Runner:
                 if failed or not tests:
                     return failed
                 break
-        result, _ = self._run(files, tests, record=False, stop=stop)
+        result, _ = self._run(files, tests, record=False, stop=stop, seed=seed)
         return self._judge(result, tests, stop)
 
     def _judge(
@@ -386,9 +414,11 @@ class Runner:
         blamed, self._blamed = frozenset(self._blamed), set()
         return blamed
 
-    def unsteady(self, tests: frozenset[str]) -> tuple[frozenset[str], frozenset[str]]:
+    def unsteady(
+        self, tests: frozenset[str], seed: str = SEED
+    ) -> tuple[frozenset[str], frozenset[str]]:
         """Which of `tests` do not pass on the change as it is, and which are not even there."""
-        result, _ = self._run({}, tests, record=False)
+        result, _ = self._run({}, tests, record=False, seed=seed)
         if result is None:
             return frozenset(), frozenset()
         gone = frozenset(result["missing"])
@@ -401,6 +431,7 @@ class Runner:
         record: bool,
         stop: bool = False,
         watch: dict[str, Any] | None = None,
+        seed: str = SEED,
     ) -> tuple[dict[str, Any] | None, str]:
         self.runs += 1
         work = Path(tempfile.mkdtemp(dir=self._temporary))
@@ -413,7 +444,7 @@ class Runner:
         out, children = Path(spec["out"]), Path(spec["children"])
         (work / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
         command = self._command(tests, work, stop)
-        env = self._environment(work)
+        env = self._environment(work, seed)
         log = work / "log"
         with log.open("wb") as stream:
             with self._lock:
@@ -442,6 +473,7 @@ class Runner:
                 extra = json.loads(child.read_text(encoding="utf-8"))
                 result["lines"].extend(extra["lines"].items())
                 result["loaded"] = extra["loaded"] | result["loaded"]
+                result["blind"] = [*extra["blind"], *result["blind"]]
         shutil.rmtree(work, ignore_errors=True)
         return result, output
 
@@ -465,10 +497,10 @@ class Runner:
             "children": str(children),
         }
 
-    def _environment(self, work: Path) -> dict[str, str]:
+    def _environment(self, work: Path, seed: str = SEED) -> dict[str, str]:
         path = os.environ.get("PYTHONPATH")
         return {
-            "PYTHONHASHSEED": "0",
+            "PYTHONHASHSEED": seed,
             # What Hypothesis learns from broken code is not worth keeping.
             "HYPOTHESIS_STORAGE_DIRECTORY": str(work / "hypothesis"),
             **os.environ,

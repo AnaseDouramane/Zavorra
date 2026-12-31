@@ -58,6 +58,7 @@ class Result:
     encodings: dict[str, str] = field(default_factory=dict)
     not_judged: list[str] = field(default_factory=list)  # files that no test imports
     left_out: list[str] = field(default_factory=list)  # tests that do not pass every time
+    not_seen: list[str] = field(default_factory=list)  # tests that look at the files on disk
     complete: bool = True  # not stopped before the end
     passing: list[str] = field(default_factory=list)  # the tests that pass without the lines
 
@@ -169,6 +170,19 @@ def _place(finding: Finding) -> str:
     return f"{finding.start}-{finding.end}"
 
 
+def as_annotations(result: Result) -> str:
+    """For GitHub Actions, which shows them next to the lines of the pull request."""
+    out = []
+    for finding in result.findings:
+        name = finding.file.replace("%", "%25").replace(",", "%2C").replace(":", "%3A")
+        text = f"{finding.reason[0].upper()}{finding.reason[1:]}".replace("%", "%25")
+        out.append(
+            f"::notice file={name},line={finding.start},endLine={finding.end},"
+            f"title=No test needs this::{text}"
+        )
+    return "\n".join(out)
+
+
 def as_json(result: Result) -> str:
     return json.dumps(
         {
@@ -180,6 +194,7 @@ def as_json(result: Result) -> str:
             "findings": [vars(finding) for finding in result.findings],
             "not_judged": result.not_judged,
             "tests_left_out": result.left_out,
+            "tests_not_seen": result.not_seen,
             "complete": result.complete,
         },
         indent=2,

@@ -78,6 +78,7 @@ def start(root, work):
     ):
         monitoring.register_callback(_tool, event, callback)
     monitoring.set_events(_tool, events.PY_UNWIND | events.PY_START | events.LINE | events.CALL)
+    monitoring.restart_events()  # in a fork: those that the server has turned off
     sys.addaudithook(_on_audit)
 
 
@@ -85,9 +86,13 @@ def watch(code, functions):
     """Find in a module the functions that begin on certain lines."""
     for const in code.co_consts:
         if isinstance(const, types.CodeType):
-            if const.co_firstlineno in functions and const.co_flags & 1:
-                _names[const] = f"{const.co_qualname}:{const.co_firstlineno}"
-            watch(const, functions)
+            watch_function(const, functions)
+
+
+def watch_function(code, functions):
+    if code.co_firstlineno in functions and code.co_flags & 1:
+        _names[code] = f"{code.co_qualname}:{code.co_firstlineno}"
+    watch(code, functions)
 
 
 def found():
@@ -114,7 +119,7 @@ def _on_start(code, offset):
     if not code.co_flags & _SUSPENDS:  # one that waits for ever would keep them alive
         _given[frame] = {each: values[each] for each in given if each in values}
     events = sys.monitoring.events
-    if not sys.monitoring.get_local_events(_tool, code):
+    if not sys.monitoring.get_local_events(_tool, code) & events.PY_RETURN:
         sys.monitoring.set_local_events(_tool, code, events.PY_RETURN | events.PY_YIELD)
     return None
 

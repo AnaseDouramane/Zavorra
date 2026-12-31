@@ -64,6 +64,7 @@ class _Comparison:
         self.search = search
         self.runner = runner
         self.has_time = has_time
+        self._before: dict[tuple[object, ...], tuple[Marks | None, Marks | None]] = {}
 
     def effect(self, piece: Piece) -> Effect:
         if self.search.never_ran(piece):
@@ -77,11 +78,32 @@ class _Comparison:
             after = self._marks([*others, piece], piece, tests)
             if after is None:
                 continue
-            before = [self._marks(others, piece, tests) for _ in range(2)]
-            if before[0] is None or before[1] is None:
+            before, again = self._twice(others, piece, tests)
+            if before is None or again is None:
                 return Effect(UNKNOWN)
-            return compare(before[0], before[1], after)
+            effect = compare(before, again, after)
+            if effect.kind in {WORK, UNCHECKED}:  # seen once, it could be chance
+                second = self._marks([*others, piece], piece, tests)
+                if second is None:
+                    return Effect(UNKNOWN)
+                other = compare(before, again, second)
+                if other.kind != effect.kind:
+                    return Effect(
+                        NOTHING if UNCHECKED not in {effect.kind, other.kind} else UNKNOWN
+                    )
+            return effect
         return Effect(UNKNOWN)
+
+    def _twice(
+        self, without: Group, piece: Piece, tests: frozenset[str]
+    ) -> tuple[Marks | None, Marks | None]:
+        """Two runs with the piece there: the same ones for all the pieces of a function."""
+        key = (piece.file, piece.scope or piece.names, tests)
+        if without or (found := self._before.get(key)) is None:
+            found = (self._marks(without, piece, tests), self._marks(without, piece, tests))
+            if not without:
+                self._before[key] = found
+        return found
 
     def _marks(self, without: Group, piece: Piece, tests: frozenset[str]) -> Marks | None:
         sources = self.search.without(without)
@@ -114,7 +136,8 @@ def compare(before: Marks, again: Marks, after: Marks) -> Effect:
                 unsure = True
     if unsure or not watched:
         return Effect(UNKNOWN)
-    more = sum(after["work"].values()) > sum(before["work"].values())
+    usual = max(sum(each["work"].values()) for each in (before, again))
+    more = sum(after["work"].values()) > usual
     return Effect(WORK if more else NOTHING)
 
 

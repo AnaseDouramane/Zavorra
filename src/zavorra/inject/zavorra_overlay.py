@@ -20,6 +20,7 @@ loaded = {}  # real path -> the name of the module
 spec = {}
 compiled = {}  # real path -> [(loader, code)], for a server
 started = set()  # functions of theirs that ran while the tests were collected
+blind = set()  # tests that read a changed file, or start a program that would not see ours
 _tool = None
 
 
@@ -70,8 +71,28 @@ def install():
     if spec["record"]:
         _start(sys.monitoring.events.LINE, _line)
         atexit.register(_save_child)
+        changed = {name for name in spec["files"]}
+        sys.addaudithook(lambda event, args: _look(event, args, changed))
     elif spec.get("serve"):
         _start(sys.monitoring.events.PY_START, _note_start)
+
+
+def _look(event, args, changed):
+    if event == "open":
+        if isinstance(args[0], str) and os.path.realpath(args[0]) in changed:
+            frame = sys._getframe(2)
+            while frame and frame.f_globals.get("__name__") in ("_io", "tokenize", "pathlib"):
+                frame = frame.f_back
+            by = frame.f_globals.get("__name__", "") if frame else ""
+            if not by.startswith(("importlib.", "zavorra_", "linecache", "_frozen_importlib")):
+                blind.add(current)
+    elif event == "subprocess.Popen":
+        _, command, _, env = args
+        options = () if isinstance(command, str) else map(str, command[1:4])
+        if (env is not None and "ZAVORRA_SPEC" not in env) or {"-I", "-E", "-S"}.intersection(
+            options
+        ):
+            blind.add(current)
 
 
 def _leave_to_python(hook):
@@ -241,6 +262,7 @@ def save(path, extra):
     payload = {
         "lines": {test: sorted(hits) for test, hits in lines.items()},
         "loaded": loaded,
+        "blind": sorted(blind - {""}),
         **extra,
     }
     with open(path + ".part", "w", encoding="utf-8") as f:

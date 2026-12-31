@@ -25,6 +25,7 @@ class Server:
         self, command: Sequence[str], directory: Path, env: Mapping[str, str],
         spec: dict[str, Any], work: Path, jobs: int,
     ) -> None:  # fmt: skip
+        self.missing: frozenset[str] = frozenset()  # tests that it did not find
         self._channels: queue.SimpleQueue[_Channel] = queue.SimpleQueue()
         self._all: list[_Channel] = []
         theirs: list[list[int]] = []
@@ -53,6 +54,7 @@ class Server:
             answer = channel.read(end - time.monotonic())
             if answer is None or not answer.get("ready"):
                 return False
+            self.missing = frozenset(answer["missing"])
             self._channels.put(channel)
         return True
 

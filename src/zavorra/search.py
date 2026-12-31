@@ -12,9 +12,10 @@ from typing import Protocol
 from zavorra.changes import ChangedFile
 from zavorra.errors import ZavorraError
 from zavorra.pieces import WORD, FilePieces, Piece
-from zavorra.runner import Baseline
+from zavorra.runner import SEED, Baseline
 
 Group = list[Piece]
+OTHER_SEED = "1"
 RARE = 8  # lines with a word, few enough to think that they go together
 
 
@@ -25,9 +26,15 @@ class Tests(Protocol):
 
     def still_failing(self, sources: dict[Path, str], tests: frozenset[str]) -> frozenset[str]: ...
 
-    def failing(self, sources: dict[Path, str], tests: frozenset[str]) -> frozenset[str]: ...
+    def failing(
+        self, sources: dict[Path, str], tests: frozenset[str], *, seed: str = SEED
+    ) -> frozenset[str]: ...
 
-    def unsteady(self, tests: frozenset[str]) -> tuple[frozenset[str], frozenset[str]]: ...
+    def unsteady(
+        self, tests: frozenset[str], seed: str = SEED
+    ) -> tuple[frozenset[str], frozenset[str]]: ...
+
+    def lost(self) -> frozenset[str]: ...
 
     def blamed(self) -> frozenset[str]: ...
 
@@ -171,6 +178,8 @@ class Search:
         while groups and not self._is_over():
             groups = [g for group in groups if (g := self._open(group))]
             self.runner.prepare(self._sources(self.accepted, True, []) or {}, len(groups))
+            if lost := self.runner.lost():  # they had another name, or need what is gone
+                self._drop(self.runner.unsteady(lost)[1])
             results = list(self._pool.map(lambda g: self._try([*self.accepted, *g], g), groups))
             winners = [g for g, ok in zip(groups, results, strict=True) if ok]
             losers = [g for g, ok in zip(groups, results, strict=True) if not ok]
@@ -251,15 +260,18 @@ class Search:
         """Run every test on the result; when some fail, find which pieces they need."""
         self._checking = True
         while self.accepted:
-            failing = self._failing()
+            failing, unlucky = self._run_everything()
             if failing and not self._compared:
                 self._compared = True
                 failing_anyway, missing = self.runner.unsteady(self.tests)
                 self._drop(failing_anyway | missing)
                 failing -= self.dropped
             if failing:  # the same run again, for a test that fails now and then
-                failing &= self._failing()
+                failing &= self._run_everything(once=True)[0]
             if not failing:
+                if unlucky := self._only_unlucky(unlucky - self.dropped):
+                    self.accepted = [p for p in self.accepted if not self.reaching(p) & unlucky]
+                    continue
                 return
             fresh = failing - self._always - self._alone
             # Nothing new to learn from: trust no selection.
@@ -270,9 +282,32 @@ class Search:
                 candidates = candidates[: len(candidates) // 2]
             self._repair(candidates)
 
-    def _failing(self) -> frozenset[str]:
+    def _run_everything(self, once: bool = False) -> tuple[frozenset[str], frozenset[str]]:
+        """The tests that fail with the result, and those that do when sets have another order.
+
+        One that passes only now and then could have let go something that it needs.
+        """
         sources = self._sources(self.accepted)
-        return self.tests if sources is None else self.runner.failing(sources, self.tests)
+        if sources is None:
+            return self.tests, frozenset()
+        if once:
+            return self.runner.failing(sources, self.tests), frozenset()
+        first, second = self._pool.map(
+            lambda seed: self.runner.failing(sources, self.tests, seed=seed), (SEED, OTHER_SEED)
+        )
+        return first, second
+
+    def _only_unlucky(self, failing: frozenset[str]) -> frozenset[str]:
+        """Those of `failing` that fail again, and do not when nothing is gone."""
+        if failing:
+            sources = self._sources(self.accepted) or {}
+            failing = self.runner.failing(sources, failing, seed=OTHER_SEED)
+        if failing:
+            failing -= frozenset().union(*self.runner.unsteady(failing, OTHER_SEED))
+        if failing and not any(self.reaching(piece) & failing for piece in self.accepted):
+            self._drop(failing)  # nothing that is gone is what they need
+            return frozenset()
+        return failing
 
     def _sources(
         self, pieces: Group, blank: bool = False, new: Group | None = None

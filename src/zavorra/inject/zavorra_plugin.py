@@ -67,16 +67,13 @@ def _choose(items):
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtestloop(session):
     """In a server, and in each of its forks once: there pytest goes on after this."""
-    if overlay.spec.get("watch"):
-        import zavorra_watch
-
-        zavorra_watch.start(str(session.config.rootpath), os.path.dirname(overlay.spec["out"]))
     channels = overlay.spec.get("serve")
     if not channels or session.config.option.collectonly:
+        _watch(session)
         return None
     import zavorra_server
 
-    spec = None if session.testsfailed else zavorra_server.serve(channels)
+    spec = None if session.testsfailed else zavorra_server.serve(channels, sorted(missing))
     if spec is None:
         return True  # the server is over, and has nothing to run
     overlay.become(spec)
@@ -84,7 +81,15 @@ def pytest_runtestloop(session):
         _start_afresh(session)
     except Exception:
         os._exit(1)
+    _watch(session)
     return None
+
+
+def _watch(session):
+    if overlay.spec.get("watch"):
+        import zavorra_watch
+
+        zavorra_watch.start(str(session.config.rootpath), os.path.dirname(overlay.spec["out"]))
 
 
 def _start_afresh(session):
