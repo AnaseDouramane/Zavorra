@@ -200,7 +200,8 @@ def _search(
 ) -> Result:
     judged = sum(len(parts.judged) for parts in files)
     _say(f"zavorra: {judged} lines of code added {change.description}")
-    baseline = runner.baseline((parts.file.path for parts in files), change.test_files)
+    lines = {parts.file.path: parts.judged for parts in files}
+    baseline = runner.baseline(lines, change.test_files, lines)
     files = [parts for parts in files if not _holds(parts, baseline.test_files)]
     ignored = [parts for parts in files if not _holds(parts, baseline.loaded)]
     files = [parts for parts in files if parts not in ignored]

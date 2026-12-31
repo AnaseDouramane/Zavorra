@@ -32,7 +32,8 @@ OUT = RESULTS / "hidden/findings.jsonl"
 def judge(tree: Path, runner: Runner) -> tuple[list[FilePieces], Baseline, Search]:
     change = read_change(tree, "HEAD^")
     files = split(change)
-    baseline = runner.baseline([parts.file.path for parts in files], change.test_files)
+    lines = {parts.file.path: parts.judged for parts in files}
+    baseline = runner.baseline(lines, change.test_files, lines)
     loaded = baseline.loaded - baseline.test_files
     files = [parts for parts in files if os.path.realpath(parts.file.path) in loaded]
     return files, baseline, Search(files, baseline, runner, JOBS)

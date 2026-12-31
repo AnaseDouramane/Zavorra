@@ -38,6 +38,54 @@ def subject(name: str, commit: str) -> str:
     return subprocess.run(command, cwd=WORK / name, capture_output=True, text=True).stdout.strip()
 
 
+def hidden_tests() -> list[str]:
+    """How often the lines of a finding were needed by the tests that Zavorra did not have."""
+    path = HERE / "results/hidden/findings.jsonl"
+    if not path.exists():
+        return []
+    records = [json.loads(line) for line in path.read_text().splitlines()]
+    records = [record for record in records if "skipped" not in record]
+    findings = [finding for record in records for finding in record["findings"]]
+
+    def row(name: str, some: list[dict]) -> str:
+        reached = [f for f in some if f["reached"]]
+        lines = sum(f["lines"] for f in reached)
+        needed = [f for f in reached if f["needed"]]
+        if not reached:
+            return f"| {name} | {len(some)} | 0 | | |"
+        return (
+            f"| {name} | {len(some)} | {len(reached)} | {100 * len(needed) / len(reached):.0f}% "
+            f"| {100 * sum(f['lines'] for f in needed) / lines:.0f}% |"
+        )
+
+    def example(finding: dict) -> str:
+        if finding["example"]:
+            return "only the error" if finding["example"]["only_error"] else "yes"
+        return "none in 20 calls or more" if finding["tried"] >= 20 else "not looked for, or in few"
+
+    out = [
+        "",
+        "## With half of the tests hidden",
+        "",
+        f"{len(records)} commits, {len(findings)} findings. Zavorra had half of the tests. Did the "
+        "others need the lines?",
+        "",
+        "| What Zavorra said | Findings | A hidden test runs them | Needed | Needed, by lines |",
+        "| --- | --- | --- | --- | --- |",
+        row("Anything", findings),
+    ]
+    for effect in ("unused", "nothing", "work", "unchecked", "never runs", "unknown"):
+        some = [f for f in findings if f["effect"] == effect]
+        if some:
+            out.append(row(f"Effect: {effect}", some))
+    kinds = ("yes", "only the error", "none in 20 calls or more", "not looked for, or in few")
+    for kind in kinds:
+        some = [f for f in findings if f["effect"] != "unused" and example(f) == kind]
+        if some:
+            out.append(row(f"A call in which it matters: {kind}", some))
+    return out
+
+
 def main() -> None:
     projects = tomllib.loads((HERE / "projects.toml").read_text())
     groups: dict[str, list[dict]] = defaultdict(list)
@@ -79,10 +127,13 @@ def main() -> None:
             f"| {name} | {len(records)} | {judged} | {share(records):.1f}% "
             f"| {low:.0f}% to {high:.0f}% | {middle:.0f}% |"
         )
-    reasons: dict[str, int] = defaultdict(int)
+    effects: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0])
     for record in everything:
         for finding in record["findings"]:
-            reasons[finding["reason"]] += finding["lines"]
+            shown = finding["example"] and not finding["example"]["only_error"]
+            row = effects[finding["effect"]]
+            for n, count in enumerate((1, finding["lines"], finding["lines"] * bool(shown))):
+                row[n] += count
     broken = [r for r in everything if r["broken"]]
     out += [
         "",
@@ -94,9 +145,15 @@ def main() -> None:
         + (", ".join(f"{n} ({reason})" for reason, n in sorted(skipped.items())) or "none")
         + ".",
         "",
-        "| Why | Lines |",
-        "| --- | --- |",
-        *(f"| {reason} | {n} |" for reason, n in sorted(reasons.items(), key=lambda x: -x[1])),
+        "| Effect | Findings | Lines | With a call in which they matter |",
+        "| --- | --- | --- | --- |",
+        *(
+            f"| {effect} | {found} | {lines} | {shown} |"
+            for effect, (found, lines, shown) in sorted(effects.items(), key=lambda x: -x[1][1])
+        ),
+        *hidden_tests(),
+        "",
+        "## Every commit",
         "",
         "| Project | Commit | Signed | Judged | Can go | Tests | Seconds |",
         "| --- | --- | --- | --- | --- | --- | --- |",

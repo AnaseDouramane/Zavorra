@@ -46,3 +46,15 @@ def test_a_loop_that_fills_the_memory_is_stopped(project, runner, monkeypatch):
     endless = "def f():\n    found = []\n    while True:\n        found.append(bytes(10**7))\n"
     assert not runner.passes({app: endless}, baseline.passed)
     assert time.monotonic() - started < 30
+
+
+def test_a_function_without_lines_to_judge_is_only_seen_to_run(project, runner):
+    project.write(
+        "app.py",
+        "def f():\n    n = 0\n    return g(n)\n\n\ndef g(n):\n    n = n\n    return n\n\n\n"
+        "def h():\n    return 1\n",
+    )
+    app = project.root / "app.py"
+    baseline = runner.baseline([app], judged={app: {2}})
+    lines = {line for (_, line), tests in baseline.tests.items() if tests == baseline.passed}
+    assert lines == {2, 3, 6}

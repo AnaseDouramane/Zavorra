@@ -15,7 +15,8 @@ import uuid
 from importlib.machinery import SourceFileLoader
 
 current = ""  # the test that is running
-lines = {}  # test -> {(file, line)}
+numbers = {}  # test -> its number
+lines = {}  # (file, line) -> the numbers of the tests that run it
 loaded = {}  # real path -> the name of the module
 spec = {}
 compiled = {}  # real path -> [(loader, code)], for a server
@@ -51,7 +52,8 @@ def install():
         code = self.source_to_code(self.get_data(path) if source is None else source, path)
         loaded[real] = fullname
         if spec["record"]:
-            _watch(code, real)
+            judged = spec["judged"]
+            _watch(code, real, None if judged is None else judged.get(real, ()))
         elif spec.get("watch"):
             import zavorra_watch
 
@@ -70,6 +72,9 @@ def install():
     SourceFileLoader.exec_module = exec_module
     if spec["record"]:
         _start(sys.monitoring.events.LINE, _line)
+        if _tool is not None:
+            start = sys.monitoring.events.PY_START
+            sys.monitoring.register_callback(_tool, start, _function)
         atexit.register(_save_child)
         changed = {name for name in spec["files"]}
         sys.addaudithook(lambda event, args: _look(event, args, changed))
@@ -168,24 +173,44 @@ def _start(event, callback):
             return
 
 
-_paths = {}
+_watched = {}  # code -> its file, and what to be told about it
+_hit = set()  # code that ran in this test
 
 
-def _watch(code, path):
+def _watch(code, path, judged):
+    """Note which lines run, or, of a function without a line to judge, only that it does."""
     if _tool is None:
         return
-    _paths[code] = path
-    sys.monitoring.set_local_events(_tool, code, sys.monitoring.events.LINE)
+    events = sys.monitoring.events
+    own = [line for _, _, line in code.co_lines() if line]
+    inside = judged is None or any(min(own) <= line <= max(own) for line in judged if own)
+    event = events.LINE if inside else events.PY_START
+    _watched[code] = (path, event)
+    sys.monitoring.set_local_events(_tool, code, event)
     for const in code.co_consts:
         if hasattr(const, "co_code"):
-            _watch(const, path)
+            _watch(const, path, judged)
 
 
 def _line(code, line):
-    path = _paths.get(code)
-    if path is not None:
-        lines.setdefault(current, set()).add((path, line))
+    if code in _watched:
+        number = numbers.setdefault(current, len(numbers))
+        lines.setdefault((_watched[code][0], line), []).append(number)
+        _hit.add(code)
     return sys.monitoring.DISABLE
+
+
+def _function(code, offset):
+    return _line(code, code.co_firstlineno)
+
+
+def _see_again():
+    """Every line counts once for each test. `restart_events` would slow all of pytest down."""
+    codes = list(_hit)
+    _hit.clear()
+    for code in codes:
+        sys.monitoring.set_local_events(_tool, code, 0)
+        sys.monitoring.set_local_events(_tool, code, _watched[code][1])
 
 
 def _note_starts(code):
@@ -254,7 +279,7 @@ def start_test(nodeid):
         signal.setitimer(signal.ITIMER_PROF, limit)
     os.environ["ZAVORRA_TEST"] = nodeid.replace("\0", "")
     if _tool is not None:
-        sys.monitoring.restart_events()
+        _see_again()
 
 
 def _save_child():
@@ -265,7 +290,8 @@ def _save_child():
 
 def save(path, extra):
     payload = {
-        "lines": {test: sorted(hits) for test, hits in lines.items()},
+        "tests": list(numbers),
+        "lines": [[*place, ran] for place, ran in lines.items()],
         "loaded": loaded,
         "blind": sorted(blind - {""}),
         **extra,

@@ -14,7 +14,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence, Set
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from importlib.util import find_spec
@@ -87,6 +87,7 @@ class Runner:
         self.runs = 0
         self._numbers = itertools.count(1)
         self._baseline: Baseline | None = None
+        self._judged: dict[str, list[int]] | None = None  # None: every line is
         self.blind: list[str] = []  # tests that can look at the files on disk
         self._server: Server | None = None
         self._early: Server | None = None  # does what the other cannot, not as fast
@@ -159,7 +160,13 @@ class Runner:
             flags.append("--randomly-seed=1")  # the same order, and the same numbers, each time
         return flags
 
-    def baseline(self, files: Iterable[Path], test_files: Iterable[Path] = ()) -> Baseline:
+    def baseline(
+        self, files: Iterable[Path], test_files: Iterable[Path] = (),
+        judged: Mapping[Path, Set[int]] | None = None,
+    ) -> Baseline:  # fmt: skip
+        """Run everything once. Of functions without `judged` lines, note only that they ran."""
+        if judged is not None:
+            self._judged = {os.path.realpath(f): sorted(lines) for f, lines in judged.items()}
         started = time.monotonic()
         real: dict[str, str | None] = {os.path.realpath(f): None for f in files}
         result, output = self._run(real, None, record=True)
@@ -207,11 +214,13 @@ class Runner:
             "collected": baseline.collected * max(1.0, baseline.processor / seconds),
         }
         self._baseline = baseline
-        for test, hits in result["lines"]:
-            for path, line in hits:
+        for names, lines in result["lines"]:
+            tests = [name if name in baseline.passed else None for name in names]
+            for path, line, numbers in lines:
                 baseline.ran.setdefault(path, set()).add(line)
-                if test in baseline.passed:
-                    baseline.tests.setdefault((path, line), set()).add(test)
+                reached = {test for n in numbers if (test := tests[n]) is not None}
+                if reached:
+                    baseline.tests.setdefault((path, line), set()).update(reached)
         return baseline
 
     def prepare(self, base: Mapping[Path, str], tries: int) -> None:
@@ -504,10 +513,10 @@ class Runner:
         result = None
         if out.exists():
             result = json.loads(out.read_text(encoding="utf-8"))
-            result["lines"] = list(result["lines"].items())
+            result["lines"] = [(result["tests"], result["lines"])]
             for child in children.glob("*.json"):
                 extra = json.loads(child.read_text(encoding="utf-8"))
-                result["lines"].extend(extra["lines"].items())
+                result["lines"].append((extra["tests"], extra["lines"]))
                 result["loaded"] = extra["loaded"] | result["loaded"]
                 result["blind"] = [*extra["blind"], *result["blind"]]
         shutil.rmtree(work, ignore_errors=True)
@@ -527,6 +536,7 @@ class Runner:
             "last": list(self._endless) if stop else [],
             "maxfail": int(stop),
             "record": record,
+            "judged": self._judged if record else None,
             "memory": self._memory,
             "cpu": 0,
             "out": str(work / "out.json"),
