@@ -255,6 +255,16 @@ class Runner:
             self._server is not None and self._fork(self._server, _real(sources), None)[0] == "fit"
         )
 
+    def seen_failing(self, sources: Mapping[Path, str], tests: frozenset[str]) -> frozenset[str]:
+        """Those that fail in a fork. One that did not run, or cannot run there, is not one."""
+        warm = tests - self._cold
+        if self._server is None or not warm:
+            return frozenset()
+        done, result = self._fork(self._server, _real(sources), warm)
+        if done != "ended" or result is None:
+            return frozenset()
+        return frozenset(result["not_passed"]) & warm
+
     def _sample(self) -> frozenset[str]:
         """Tests that reach the change, to see whether a fork gives the same result."""
         assert self._baseline is not None
@@ -324,16 +334,23 @@ class Runner:
             return None
         files = _real(sources)
         watch = {"files": {os.path.realpath(file): lines}, "methods": methods}
-        for server in (self._server if lines else None, self._early):
-            if server is not None and not tests & self._cold:
-                done, result = self._fork(server, files, tests, watch=watch)
-                if done in {"ended", "timeout"}:
-                    break
-        else:
-            result, _ = self._run(files, tests, record=False, watch=watch)
-        if result is None or not tests <= frozenset(result["passed"]):
-            return None
-        return result
+        marks: dict[str, Any] = {"marks": {}, "work": {}}
+        for group in (tests - self._cold, tests & self._cold):
+            if not group:
+                continue
+            result = None
+            for server in (self._server if lines else None, self._early):
+                if server is not None and group.isdisjoint(self._cold):
+                    done, result = self._fork(server, files, group, watch=watch)
+                    if done in {"ended", "timeout"}:
+                        break
+            else:
+                result, _ = self._run(files, group, record=False, watch=watch)
+            if result is None or not group <= frozenset(result["passed"]):
+                return None
+            for key, found in marks.items():
+                found.update(result[key])
+        return marks
 
     def probe(
         self, sources: Mapping[Path, str], others: Mapping[Path, str], tests: frozenset[str],

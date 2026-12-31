@@ -66,9 +66,10 @@ class Watcher(Protocol):
 def find_effects(
     search: Search, runner: Watcher, jobs: int, has_time: Callable[[], bool] = lambda: True
 ) -> dict[Piece, Effect]:
-    comparison = _Comparison(search, runner, has_time)
     effects: dict[Piece, Effect] = {}
-    with ThreadPoolExecutor(jobs) as pool:
+    with ThreadPoolExecutor(jobs) as pool, ThreadPoolExecutor(jobs) as runs:
+        few = 2 * len(search.accepted) <= jobs
+        comparison = _Comparison(search, runner, has_time, runs if few else None)
         try:
             # On its own first. It may need others to go too, or the tests fail.
             for alone in (True, False):
@@ -80,6 +81,7 @@ def find_effects(
                     effects |= {p: e for p, e in zip(left, found, strict=True) if e is not None}
         except BaseException:
             pool.shutdown(wait=False, cancel_futures=True)
+            runs.shutdown(wait=False, cancel_futures=True)
             search.runner.stop()
             raise
     return {piece: effects.get(piece) or comparison.guess(piece) for piece in search.accepted}
@@ -136,7 +138,11 @@ def is_left_behind(root: Path, file: ChangedFile) -> bool:
 
 
 class _Comparison:
-    def __init__(self, search: Search, runner: Watcher, has_time: Callable[[], bool]) -> None:
+    def __init__(
+        self, search: Search, runner: Watcher, has_time: Callable[[], bool],
+        pool: ThreadPoolExecutor | None = None,
+    ) -> None:  # fmt: skip
+        self.pool = pool  # for the runs of one piece, when there are few pieces
         self.search = search
         self.runner = runner
         self.has_time = has_time
@@ -191,15 +197,25 @@ class _Comparison:
 
     def _in_tests(self, piece: Piece, others: Group) -> Effect | None:
         tests = self.search.reaching(piece)
-        after = self._marks([*others, piece], piece, tests)
+        rest = [*others, piece]
+        ready = None
+        if self.pool is not None:
+            now = [
+                self.pool.submit(self._marks, without, piece, tests)
+                for without in (rest, others, others, rest)
+            ]
+            after, before, again, ready = (each.result() for each in now)
+        else:
+            after = self._marks(rest, piece, tests)
         if after is None:
             return None
-        before, again = self._twice(others, piece, tests)
+        if self.pool is None:
+            before, again = self._twice(others, piece, tests)
         if before is None or again is None:
             return Effect(UNKNOWN)
         effect = compare(before, again, after)
         if effect.kind in {WORK, UNCHECKED}:  # seen once, it could be chance
-            second = self._marks([*others, piece], piece, tests)
+            second = ready or self._marks(rest, piece, tests)
             if second is None:
                 return Effect(UNKNOWN)
             other = compare(before, again, second)

@@ -2,8 +2,8 @@
 
 That the tests pass does not say that nothing changed. Here each call of a function leaves a
 mark: what it returned or raised, and how it left what it was given. What a test printed,
-logged, or did to files and to other programs leaves one too, and so does the number of
-lines and calls it took. Two versions that leave the same marks are the same, for all that
+logged, or did to files and to other programs leaves one too, and so does the work it took:
+the functions of the project that ran, and the lines of the watched ones. Two versions that leave the same marks are the same, for all that
 the tests do.
 """
 
@@ -29,8 +29,11 @@ import zavorra_overlay as overlay
 
 CALLS = 300  # of one function in one test: enough to see a difference
 NODES = 4000  # of one value, with all that it holds
+IN_A_TEST = 20_000  # nodes, of all the values. A limit on time would not be the same in each run.
+IN_ALL = 1_000_000
 marks = {}  # test -> function -> {"count": times it ended, "marks": the first ones}
-work = {}  # test -> lines of the project that ran, and calls from them
+work = {}  # test -> functions of the project that ran, and lines and calls of the watched ones
+_nodes = collections.Counter()  # test, or None for all -> what was read of their values
 _names = {}  # code -> function, as the caller calls it
 _methods = set()  # names of methods to watch wherever they are defined
 _active = {}  # (thread, method, object) -> how many are running
@@ -73,11 +76,11 @@ def start(root, work):
         (events.PY_RETURN, _on_return),
         (events.PY_YIELD, _on_yield),
         (events.PY_UNWIND, _on_unwind),
-        (events.LINE, _on_work),
-        (events.CALL, _on_work),
+        (events.LINE, _on_line),
+        (events.CALL, _on_line),
     ):
         monitoring.register_callback(_tool, event, callback)
-    monitoring.set_events(_tool, events.PY_UNWIND | events.PY_START | events.LINE | events.CALL)
+    monitoring.set_events(_tool, events.PY_UNWIND | events.PY_START)
     monitoring.restart_events()  # in a fork: those that the server has turned off
     sys.addaudithook(_on_audit)
 
@@ -107,7 +110,7 @@ def report(kind, text):
 def _on_start(code, offset):
     name = _name(code)
     if name is None:
-        return sys.monitoring.DISABLE
+        return _count(code)
     frame = sys._getframe(1)
     count = code.co_argcount + code.co_kwonlyargcount
     count += bool(code.co_flags & 4) + bool(code.co_flags & 8)
@@ -120,7 +123,9 @@ def _on_start(code, offset):
         _given[frame] = {each: values[each] for each in given if each in values}
     events = sys.monitoring.events
     if not sys.monitoring.get_local_events(_tool, code) & events.PY_RETURN:
-        sys.monitoring.set_local_events(_tool, code, events.PY_RETURN | events.PY_YIELD)
+        local = events.PY_RETURN | events.PY_YIELD | events.LINE | events.CALL
+        sys.monitoring.set_local_events(_tool, code, local)
+    _count(code)
     return None
 
 
@@ -195,7 +200,9 @@ def _files():
 def _mark(name, how, value, state):
     seen = marks.setdefault(overlay.current, {}).setdefault(name, {"count": 0, "marks": []})
     seen["count"] += 1
-    if seen["count"] <= CALLS:
+    if _nodes[overlay.current] > IN_A_TEST or _nodes[None] > IN_ALL:
+        return
+    if seen["count"] <= CALLS and len(seen["marks"]) == seen["count"] - 1:
         result, unclear = _digest([value])
         if name != "output" and not _given:
             state = state | _files()
@@ -209,11 +216,15 @@ def _mark(name, how, value, state):
         seen["marks"].append([how, _short(value), result, left, unclear])
 
 
-def _on_work(code, *rest):
+def _count(code):
     if not code.co_filename.startswith(_root) or "site-packages" in code.co_filename:
         return sys.monitoring.DISABLE
     work[overlay.current] = work.get(overlay.current, 0) + 1
     return None
+
+
+def _on_line(code, *rest):
+    work[overlay.current] = work.get(overlay.current, 0) + 1
 
 
 def _on_audit(event, args):
@@ -252,6 +263,8 @@ def _digest(values):
     """A digest of some values with all they hold, and whether some of it could not be read."""
     shape = _Shape()
     shape.add(values)
+    for each in (overlay.current, None):
+        _nodes[each] += len(shape.text)
     text = "\0".join(shape.text).encode("utf-8", "surrogatepass")
     return hashlib.blake2b(text, digest_size=8).hexdigest(), shape.unclear
 

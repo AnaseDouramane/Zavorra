@@ -41,6 +41,8 @@ class Tests(Protocol):
 
     def is_fast(self, sources: dict[Path, str]) -> bool: ...
 
+    def seen_failing(self, sources: dict[Path, str], tests: frozenset[str]) -> frozenset[str]: ...
+
     def blamed(self) -> frozenset[str]: ...
 
     def interrupt(self) -> None: ...
@@ -314,7 +316,7 @@ class Search:
         self, sources: dict[Path, str], tests: frozenset[str], times: int
     ) -> frozenset[str]:
         """Those that fail at least once."""
-        runs = self._pool.map(lambda _: self.runner.failing(sources, tests, True), range(times))
+        runs = self._pool.map(lambda _: self.runner.seen_failing(sources, tests), range(times))
         return frozenset().union(*runs)
 
     def _take_back(self, failing: frozenset[str], seed: str) -> bool:

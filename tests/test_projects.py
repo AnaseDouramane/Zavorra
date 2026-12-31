@@ -346,10 +346,13 @@ def test_a_test_that_fails_now_and_then_is_named(app, capsys):
         "test_app.py",
         "import random\nimport app\n\ndef test_f():\n    assert app.f(1) == 1\n\n"
         "def test_g():\n    assert app.g(1) == 1\n\n"
-        "def test_sometimes():\n    app.g(1)\n    assert random.random() < 0.8\n",
+        "def test_sometimes():\n    app.g(1)\n    assert random.random() < 0.8\n\n"
+        "def test_after():\n    assert app.g(2) == 2\n",
     )
     main(["--json"])
     result = json.loads(capsys.readouterr().out)
+    # Only that one: not those that would have run after it.
+    assert set(result["tests_left_out"]) <= {"test_app.py::test_sometimes"}
     lines = [(finding["start"], finding["end"]) for finding in result["findings"]]
     assert (6, 6) in lines or "test_app.py::test_sometimes" in result["tests_left_out"]
 
