@@ -88,7 +88,8 @@ def _look(event, args, changed):
                 blind.add(current)
     elif event == "subprocess.Popen":
         _, command, _, env = args
-        options = () if isinstance(command, str) else map(str, command[1:4])
+        words = command.split() if isinstance(command, str) else map(str, command)
+        options = list(words)[1:4]  # on Windows it is always one string
         if (env is not None and "ZAVORRA_SPEC" not in env) or {"-I", "-E", "-S"}.intersection(
             options
         ):

@@ -328,6 +328,4 @@ def test_annotations_in_github_actions(changed, capsys, monkeypatch):
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     main([])
     out = capsys.readouterr().out
-    assert (
-        "::notice file=app.py,line=13,endLine=14,title=No test needs this::" in out
-    )
+    assert "::notice file=app.py,line=13,endLine=14,title=No test needs this::" in out

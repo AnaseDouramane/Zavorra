@@ -9,6 +9,7 @@ the function around it does is compared (see `inject/zavorra_watch.py`).
 from __future__ import annotations
 
 import os
+import re
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -210,7 +211,7 @@ def _difference(name: str, before: dict[str, Any], after: dict[str, Any]) -> str
         names = [name for name in left if old[3].get(name) != new[3].get(name)]
         written = sorted(name for name in names if name.startswith("file "))
         if written:
-            return f"writes something else to {written[0].rsplit('/')[-1]}"
+            return f"writes something else to {re.split(r'[/\\]', written[0])[-1]}"
         inner = [name for name in names if "." in name]
         if old[2] != new[2] and not inner:
             return f"{new[0]} another {new[1]}"
