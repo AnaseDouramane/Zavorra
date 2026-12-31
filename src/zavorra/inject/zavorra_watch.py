@@ -3,8 +3,8 @@
 That the tests pass does not say that nothing changed. Here each call of a function leaves a
 mark: what it returned or raised, and how it left what it was given. What a test printed,
 logged, or did to files and to other programs leaves one too, and so does the work it took:
-the functions of the project that ran, and the lines of the watched ones. Two versions that leave the same marks are the same, for all that
-the tests do.
+the functions of the project that ran, and the lines of the watched ones. Two versions that
+leave the same marks are the same, for all that the tests do.
 """
 
 import array
