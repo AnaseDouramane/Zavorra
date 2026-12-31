@@ -9,9 +9,17 @@ version can change behaviour or options.
 
 ## [0.1.0] - 2026-12-30
 
-First version: `zavorra` lists the lines of a change that every test passes without,
-`--apply` takes them out, `--diff` and `--json` are for other programs, and `--fail-over`
-is for CI.
+First version.
+
+- `zavorra` lists the pieces of a change that every test passes without, down to a single
+  statement, and checks the result in a normal run of pytest.
+- For each one it says what it did in the tests, whether anything uses it, and a call in which
+  it would matter.
+- `--apply` takes the lines out and `--undo` puts them back.
+- `--diff` and `--json` are for other programs, and `--fail-over` is for CI. On GitHub Actions
+  the findings are notes on the pull request.
+- `--minutes` or Ctrl-C stop the search, with what was found until then.
+- A plugin for Claude Code.
 
 [Unreleased]: https://github.com/AnaseDouramane/Zavorra/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/AnaseDouramane/Zavorra/releases/tag/v0.1.0

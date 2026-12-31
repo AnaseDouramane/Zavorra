@@ -22,29 +22,72 @@ zavorra
 ```text
 $ zavorra
 shop/cart.py
-      8  MAX_DISCOUNT = 100                                no test fails without it
-  11-12  class DiscountError(ValueError):                  no test fails without it
+      8  MAX_DISCOUNT = 100                                only lines that can go use it
+  11-12  class DiscountError(ValueError):                  only lines that can go use it
   17-21  try:                                              no test makes it catch anything
+           changes only the error with value = '': raises DiscountError, without it raises InvalidOperation
   26-27  if items is None:                                 no test runs it
-  28-29  if not isinstance(items, list):                   no test runs it
+           matters with items = None: returns Decimal('0'), without it raises TypeError
+  28-29  if not isinstance(items, list):                   no test runs it, nor in 71 other calls
   30-33  try:                                              no test makes it catch anything
-     34  if discount:                                      tests pass without the condition
+           changes only the error with items = [{}]: raises DiscountError, without it raises KeyError
+     34  if discount:                                      tests run it, and it changes nothing
+           matters with discount = None: returns Decimal('19.98'), without it raises TypeError
   36-37  if discount > MAX_DISCOUNT:                       no test runs it
-  42-44  def format_total(items, discount=0, currency="E…  no test runs it
+           matters with discount = 101: returns Decimal('0.00'), without it returns Decimal('-0.1998')
+  42-44  def format_total(items, discount=0, currency="E…  nothing in the project uses it
 
 17 of 23 added lines (74%) can go and all 2 tests still pass.
+   4 used by nothing that stays
+   1 run in tests, with no effect
+  12 not run in any test
 Each is code you do not need, or a test you do not have.
 ```
 
 It judges your uncommitted changes, or else your branch. Your files are not touched unless
-you ask. Python 3.12 or later, with pytest and git.
+you ask. Python 3.12 or later, with pytest and git; nothing else to install.
 
 ```bash
 zavorra --base main       # everything since main
 zavorra --apply           # take the lines out, and check with the tests
+zavorra --undo            # put them back
 zavorra --diff            # the same, as a patch
+zavorra --minutes 5       # stop after five minutes, with what was found until then
 zavorra -- tests/unit     # arguments after -- go to pytest
 ```
+
+## It helps you decide
+
+"No test needs it" has more than one reason, and you would not treat them alike. So for each
+piece Zavorra also looks at:
+
+- **What it did in the tests.** They run with it and without it, and all that the function did
+  is compared: what it returned or raised, how it left its arguments, what it printed, logged
+  or wrote.
+
+  ```text
+     8  items = list(items)              tests run it, and it changes nothing
+  11-12  if discount < 0:                no test checks: returns 6, not 5
+  18-19  if n in CACHE:                  same results without it, with more work
+     33  self.count += 1                 no test checks: leaves another self.count
+  ```
+
+- **A call in which it would matter.** The function is called with other arguments, taken from
+  the code around it: a constant, `None`, an empty list. `matters with discount = 101` is the
+  test you forgot, or a case that never comes. You know which.
+
+How far to trust it? In the 95 commits below, half of the tests were hidden from Zavorra. Then
+the hidden half told how often it needed what Zavorra had found:
+
+| Zavorra said | A hidden test needed it |
+| --- | --- |
+| tests run it, and none fails without it | 19% |
+| no test runs it | 65% |
+| here is a call in which it matters | 67% |
+| tried 20 other calls or more, and it never mattered | 36% |
+
+So a line that your tests run without needing it is most often one to delete. A line that no
+test runs is more often a test to write.
 
 ## On real commits
 
@@ -54,17 +97,18 @@ how it does on code it was not written for:
 
 - **0 of 95** had a test fail once the lines were gone, with the project's own pytest and
   without Zavorra.
-- **522 of 2898** added lines (18%) could go. In 37 commits, nothing could.
+- **534 of 2898** added lines (18%) could go. In 37 commits, nothing could.
 - Most of those lines do run in the tests: coverage counts them as fine.
 
 | Commits | Number | Lines that can go | 95% interval |
 | --- | --- | --- | --- |
 | Signed by a coding agent | 38 | 22% | 13% to 33% |
-| Not signed | 57 | 16% | 11% to 20% |
+| Not signed | 57 | 16% | 12% to 21% |
 
 This does not show that agents are worse: the intervals overlap, and without performance
-work, which no test is meant to notice, it is 18% and 15%. Half of the commits took less than
-a minute; the slowest, with 286 lines to judge, took 24 minutes.
+work, which no test is meant to notice, it is 18% and 16%. With one process each, half of the
+commits took less than 36 seconds; the slowest took 13 minutes, in a project whose tests take a
+minute and a half.
 [Method](https://github.com/AnaseDouramane/Zavorra/blob/main/bench/README.md) ·
 [Every commit](https://github.com/AnaseDouramane/Zavorra/blob/main/bench/results/REPORT.md)
 
@@ -79,13 +123,21 @@ that fails without it if the behaviour was asked for.
 
 `zavorra --json` gives the same list as data.
 
+In Claude Code, the same as a skill that it uses by itself:
+
+```text
+/plugin marketplace add AnaseDouramane/Zavorra
+/plugin install zavorra@zavorra
+```
+
 ## In CI
 
 ```yaml
 - run: zavorra --base origin/main --fail-over 40
 ```
 
-This fails when more than 40% of the added lines can go. Check out with `fetch-depth: 0`.
+This fails when more than 40% of the added lines can go. Check out with `fetch-depth: 0`. On
+GitHub Actions, each finding is also a note on its line of the pull request.
 
 ## What it does not tell you
 
@@ -94,7 +146,8 @@ fast path: if no test notices, Zavorra lists it. That is why it says "code you d
 *or a test you do not have*", and why `--apply` is not the default.
 
 **Your tests run without parts of your code.** If a missing check could make a test delete
-or send something real, use a container.
+or send something real, use a container. The calls with other arguments cannot write files,
+start programs or open connections; `--no-examples` turns them off.
 
 It runs your whole suite at least twice and parts of it many times, so it is for a change that is
 ready, not for every save. Files that no test imports are named, not judged.
@@ -105,9 +158,13 @@ ready, not for every save. Files that no test imports are named, not judged.
 
 - **Coverage** says which lines run. Most of what Zavorra finds did run: nothing checked
   what it did.
-- **Mutation testing** changes each line to grade your tests. Zavorra takes out as much as
-  it can at once, to shrink your change.
-- **Linters and dead code finders** see code nobody refers to, not a check that never matters.
+- **Mutation testing** (mutmut, cosmic-ray) changes each line to grade your tests, on its own.
+  Zavorra takes out as much as it can at once, to shrink your change.
+- **Dead code finders** (vulture) see names nobody refers to, in the whole project and in a
+  second. They do not see a check that never matters.
+- **[slopcut](https://pypi.org/project/slopcut/)** has the same aim, for any language. It takes
+  back whole edits of an agent's session. Zavorra goes down to a single statement, needs no
+  session, and says what each piece did, but only for Python with pytest.
 - **Asking an agent to simplify** gives you another opinion to review.
 
 If it is wrong about one of your lines,

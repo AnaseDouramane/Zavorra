@@ -22,6 +22,10 @@ For each entry in `findings`, read the code around it and choose one:
   and `detail` says what. With `never runs`, no test gets there. When `alone` is false, it can
   go only together with other lines of the list.
 
+`example`, when there is one, is a call in which the line matters: what happens `with` it and
+`without` it. If that call can really happen, it is the test to write, with what the code should
+do. If it cannot, the line can go.
+
 Do not write a test only to keep a line that nobody asked for. `zavorra --apply` takes out
 everything on the list: use it only when all of it should go. `zavorra --undo` puts it back.
 

@@ -1,9 +1,12 @@
 # Limits
 
 **"No test needs it" is not "nobody needs it".** Input checks, error messages and rare
-cases are often right and untested, and a fast path or a cache changes only how long
-things take. Zavorra cannot tell those from dead weight. It gives
-you the list; for each entry, delete the line or write the test.
+cases are often right and untested. Zavorra says what it can about each line: that nothing
+uses it, that it changes nothing in the tests, that it only saves work, or what it does that no
+test looks at. But that is what happens *in your tests*. No tool can tell from them
+what your users do. For each entry, delete the line or write the test. With half of a project's
+tests hidden, the other half needed 65% of what no test had run, and 19% of what tests had run
+without needing it: see [the benchmark](../bench/README.md#with-half-of-the-tests-hidden).
 
 **Your tests run without parts of your code.** A check such as `if not dry_run:` can be
 what keeps a test from deleting a file or calling a service. If your tests can reach
@@ -13,13 +16,17 @@ anything real, run Zavorra in a container.
   that was already there.
 - Python 3.12 or later, pytest and git only.
 - It runs the whole suite at least twice, three times with `--apply`, and parts of it many
-  times: about once for each new line that has to stay, when each has its own test. A change of
-  hundreds of lines with a slow suite can take an hour, and a whole library given as one
-  change (1200 lines, a suite of one second) takes more than 25 minutes. Choose the tests that matter:
-  `zavorra -- tests/unit`.
-- A run you stop gives no result, not even the lines found so far. Your files stay as they
-  were.
-- A test that fails now and then can make Zavorra keep a line it could have dropped.
+  times: about once for each new line that has to stay, when each has its own test. With a slow
+  suite, choose the tests that matter: `zavorra -- tests/unit`, or give it a limit:
+  `--minutes 10`.
+- Large changes work, in more time. With a whole library as the change, on 4 cores: 1,198 lines
+  took 2 minutes and 2,674 lines took 7. Of the 50,104 lines of sqlglot,
+  with `--minutes 8`, it found 425 that can go; there are more that it had no time to find.
+- To tell what a line does, at most 500 of the tests that run it are compared.
+- When you stop it, with Ctrl-C or `--minutes`, you get what was found so far. It has passed
+  all the tests like any other result, but there can be more.
+- A test that fails now and then can make Zavorra keep a line it could have dropped. For the
+  reverse, it would have to pass by chance in each of the last runs: up to ten.
 - Tests run at the same time in one folder. Tests that share a file or a port can disturb
   each other; that makes Zavorra keep a line it could have dropped, never the reverse. Use
   `-j1` if it happens.
@@ -32,6 +39,17 @@ anything real, run Zavorra in a container.
   by its path (`python script.py`), a program they start with `python -I` or without your
   environment variables, and code compiled by something other than Python's own import
   system. A line that only those need can be listed by mistake. `--apply` runs the tests on
-  the real files, and puts them back if one fails.
+  the real files, and puts them back if one fails. Zavorra names the tests that do this, as far
+  as it can see.
+- What each line does is compared by value. For an object that Zavorra cannot look into, or when
+  two runs of the same code differ, it says only that no test fails.
+- A call in which a line matters is one that Zavorra made up. It can be one that never happens,
+  and when it finds none there can still be one. It looks only where a test calls the function,
+  on Linux and macOS, and not in functions that write files, start programs or use the network,
+  since those calls are stopped. It sees what Python code does; a library in C with a connection
+  of its own, such as some database drivers, could still use it. `--no-examples` turns this off.
+- "Nothing in the project uses it" goes by the name, in Python files. A framework that finds
+  your functions by itself, or somebody who imports your package, is not seen.
+- Forks need Linux or macOS. On Windows every try is a new process, which is slower.
 - A name that is taken out stays in `__all__`, and in files of yours that no test imports.
 - An import that only a removed line used can stay behind: `ruff check --fix` takes it out.

@@ -1,10 +1,11 @@
 # Benchmark
 
-Two questions: how much of what people and agents add can go without a test noticing, and
-do the project's tests still pass when it is gone?
+Three questions. How much of what people and agents add can go without a test noticing? Do the
+project's tests still pass when it is gone? And is a line that no test needs really needless?
 
 ```bash
-uv run python bench/run.py       # measures, and continues where it stopped
+uv run python bench/run.py       # the first two; it continues where it stopped
+uv run python bench/hidden.py    # the third, on the same commits
 uv run python bench/report.py    # writes results/REPORT.md
 ```
 
@@ -23,6 +24,30 @@ uv run python bench/report.py    # writes results/REPORT.md
   gets a second run, for those that fail now and then. Tests whose name changes at each run
   (one with the time in it, for example) are not counted.
 
+## With half of the tests hidden
+
+No tool can tell whether a line is needless when no test speaks of it. But one can hide tests:
+
+- For each of the same commits, half of the tests are taken away, chosen by a digest of the name
+  of the function, so that all the cases of a test go together. Zavorra looks for lines that
+  the other half does not need.
+- Then each finding is taken out, by itself or with those it depends on, and the hidden tests
+  run. When one fails that passes otherwise, the line was needed, and only the test was missing.
+- "Needed" counts only findings in a function that a hidden test runs: about the others the
+  hidden tests have nothing to say.
+
+A project with half of its tests is tested worse than most, so the share of needed lines says
+how a finding should be read, not how often Zavorra is wrong. What to look at is the difference
+between the rows: whether a call in which a line matters tells needed lines from needless ones.
+Twelve of these commits were looked at while the search for such calls was written. Without
+them, the four shares in the README are 17%, 64%, 64% and 33%, instead of 19%, 65%, 67% and 36%.
+
+What came out: that a test runs the line is the best sign that it can go (19% needed, with a 95%
+interval from 12% to 27%, against 65%, from 53% to 75%, when no test runs it). A call in which
+it matters is a sign that it should stay (67%, from 51% to 85%, against 36%, from 23% to 47%,
+when 20 calls or more showed nothing), also among the lines that no test runs: 86% against 58%.
+Among those that tests do run there are too few such calls to tell.
+
 ## How to read it
 
 - "Not signed" does not mean written by hand. Many people do not say.
@@ -35,8 +60,10 @@ uv run python bench/report.py    # writes results/REPORT.md
   were written after reading false alarms on commits of the first six projects. The report
   has the projects marked `new` in a row of their own: they were chosen when the rules were
   there, but a few bugs were fixed after a first, partial run on them.
-- The numbers are from commit `1a63356`, and `256b457` for the last four. Later fixes change messages and output, not which
-  lines are listed.
+- The numbers are from commit `b97ed2a`. The times are for one process per commit (`-j1`), four
+  commits at once, on 4 cores. By default Zavorra uses all the cores, and takes less.
+- What a finding does can depend on chance, when a test draws random numbers or fails now and
+  then: another run can list a line more or less.
 - Only the tests in the repository count. sqlglot keeps some of its own in another one, and
   half of commit `54e1455fd7` is listed for that reason.
 - `silent` in the raw results says how many tests were skipped or failed in our
