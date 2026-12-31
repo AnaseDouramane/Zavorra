@@ -1,6 +1,7 @@
 """Projects set up in ways that once gave a wrong answer, or none."""
 
 import json
+import multiprocessing
 import os
 import signal
 import subprocess
@@ -373,3 +374,39 @@ def test_a_line_that_cleans_up_for_the_next_test(app, capsys):
     )
     lines = found(capsys)
     assert ("app.py", 16, 17) not in lines
+
+
+POOL = """
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+
+    import app
+
+    def test_f():
+        assert app.f(1) == 1
+
+    def test_pool():
+        with ProcessPoolExecutor(1, multiprocessing.get_context("{0}")) as pool:
+            assert pool.submit(app.g, 1).result() == 2
+
+    def test_terminated():
+        pool = multiprocessing.get_context("{0}").Pool(1)
+        assert pool.map(app.h, [1]) == [3]
+        pool.terminate()
+"""
+
+
+@pytest.mark.parametrize("method", multiprocessing.get_all_start_methods())
+def test_code_that_runs_in_other_processes(app, capsys, method):
+    app.write(
+        "app.py",
+        f"{F}\n\ndef g(x):\n    y = x\n    return x + 1\n"
+        "\n\ndef h(x):\n    y = x\n    return x + 2\n",
+    )
+    app.write("test_app.py", POOL.format(method))
+    main(["--json"])
+    result = json.loads(capsys.readouterr().out)
+    assert [(f["start"], f["effect"]) for f in result["findings"]] == [
+        (6, "unknown"),
+        (11, "unknown"),
+    ]

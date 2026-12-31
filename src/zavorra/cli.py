@@ -136,7 +136,9 @@ class _Clock:
         timer = None
         if self.end is not None:
             # The rest is for the last check, and to see what the lines do.
-            timer = threading.Timer(0.8 * max(0.0, self.end - time.monotonic()), self._stop)
+            left = max(0.0, self.end - time.monotonic())
+            rest = max(0.2 * left, min(0.6 * left, 2 * search.baseline.seconds))
+            timer = threading.Timer(left - rest, self._stop)
             timer.daemon = True
             timer.start()
         before = None

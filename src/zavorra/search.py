@@ -282,9 +282,9 @@ class Search:
                     return
                 self._take_back(unlucky, OTHER_SEED)
                 continue
-            fresh = failing - self._always - self._alone
-            if not fresh and self._take_back(failing, SEED):
+            if self._take_back(failing, SEED):
                 continue
+            fresh = failing - self._always - self._alone
             # Nothing new to learn from: trust no selection.
             self._always = self._always | fresh if fresh else self.tests
             candidates, self.accepted = self.accepted, []
@@ -322,14 +322,19 @@ class Search:
     def _take_back(self, failing: frozenset[str], seed: str) -> bool:
         """Put back what makes these tests fail, though they passed when it went.
 
-        They leave something to chance. So each piece that they reach has to pass many times.
+        They leave something to chance, or need what they did not seem to reach. So only they
+        run, some more times, to find out which pieces those are. False: that cannot tell.
         """
-        suspects = [piece for piece in self.accepted if self.reaching(piece) & failing]
-        if not suspects:
+        reached = [piece for piece in self.accepted if self.reaching(piece) & failing]
+        again = bool(failing & self._taken_back)
+        if again and not reached:
             return False
+        # What they do not reach comes later: some need it all the same.
+        others = {id(piece) for piece in reached}
+        suspects = reached + [p for p in self.accepted if not again and id(p) not in others]
         inside = {id(piece) for piece in suspects}
         self.accepted = [piece for piece in self.accepted if id(piece) not in inside]
-        if failing & self._taken_back:
+        if again:
             return True  # it has not helped before
         self._taken_back |= failing
 
@@ -343,10 +348,12 @@ class Search:
             )
             return sum(map(bool, runs))
 
-        times = 1 if seed != SEED else CHANCES
+        seconds = self.baseline.collected + sum(self.baseline.times.get(t, 0) for t in failing)
+        times = max(2, min(CHANCES, int(MAX_SHAKE * self.jobs / max(seconds, 0.1))))
+        times = 1 if seed != SEED else times
         if fails(suspects, times) == times:
             times = min(times, 2)  # nothing is left to chance: another test hid it
-        groups, refused, news = [suspects], list[Piece](), False
+        groups, refused, news, opened = [suspects], list[Piece](), False, set[int]()
         while groups:
             group = groups.pop(0)
             if not fails(group, 1) and not (times > 1 and fails(group, times - 1)):
@@ -357,6 +364,10 @@ class Search:
                 groups[:0] = [group[:half], group[half:]]
             else:
                 refused.extend(group)
+                inner = group[0].children
+                if inner and not self.enough and id(group[0]) not in opened:
+                    opened.add(id(group[0]))  # some of what is in it can go, perhaps
+                    groups.insert(0, inner)
             if not groups and news:  # some can go only after others
                 groups, refused, news = [[piece] for piece in refused], [], False
         return True

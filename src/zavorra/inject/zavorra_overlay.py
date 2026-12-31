@@ -76,6 +76,10 @@ def install():
             start = sys.monitoring.events.PY_START
             sys.monitoring.register_callback(_tool, start, _function)
         atexit.register(_save_child)
+        global _child
+        _child = "ZAVORRA_PID" in os.environ  # a program that a test has started
+        if hasattr(os, "register_at_fork"):
+            os.register_at_fork(after_in_child=_become_child)
         changed = {name for name in spec["files"]}
         sys.addaudithook(lambda event, args: _look(event, args, changed))
     elif spec.get("serve"):
@@ -173,6 +177,8 @@ def _start(event, callback):
             return
 
 
+_child = False  # not in the process that runs the tests
+_told = None  # where a child writes down its lines
 _watched = {}  # code -> its file, and what to be told about it
 _hit = set()  # code that ran in this test
 
@@ -193,11 +199,33 @@ def _watch(code, path, judged):
 
 
 def _line(code, line):
-    if code in _watched:
+    if code in _watched and _child:
+        _tell(_watched[code][0], line)
+    elif code in _watched:
         number = numbers.setdefault(current, len(numbers))
         lines.setdefault((_watched[code][0], line), []).append(number)
         _hit.add(code)
     return sys.monitoring.DISABLE
+
+
+def _become_child():
+    global _child, _told
+    _child, _told = True, None
+
+
+def _tell(path, line):
+    """Another process, such as one of a pool, can end at any time and without a word."""
+    global _told
+    try:
+        if _told is None:
+            name = os.path.join(spec["children"], uuid.uuid4().hex + ".lines")
+            _told = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        # It can have started in another test than the one that uses it now.
+        with open(os.path.join(spec["children"], "test"), "rb", 0) as f:
+            test = f.read(4000).rstrip(b"\0").decode() or current
+        os.write(_told, json.dumps([test, path, line]).encode() + b"\n")
+    except OSError:
+        _told = None  # it has closed all of its files
 
 
 def _function(code, offset):
@@ -269,6 +297,9 @@ def limit_each_test():
     _now = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
 
 
+_test = None  # where the other processes find its name
+
+
 def start_test(nodeid):
     global current
     current = nodeid
@@ -278,14 +309,19 @@ def start_test(nodeid):
         limit_time(time.process_time() + limit + 1)  # if the test has a use for the signal
         signal.setitimer(signal.ITIMER_PROF, limit)
     os.environ["ZAVORRA_TEST"] = nodeid.replace("\0", "")
+    if _tool is not None and spec["record"] and not _child:
+        global _test
+        if _test is None:
+            _test = os.open(os.path.join(spec["children"], "test"), os.O_WRONLY | os.O_CREAT, 0o600)
+        os.lseek(_test, 0, os.SEEK_SET)
+        os.write(_test, nodeid.encode("utf-8", "replace")[:4000].ljust(4000, b"\0"))
     if _tool is not None:
         _see_again()
 
 
 def _save_child():
-    if not lines or os.environ.get("ZAVORRA_PID") == str(os.getpid()):
-        return
-    save(os.path.join(spec["children"], uuid.uuid4().hex + ".json"), {})
+    if _child and (loaded or blind):
+        save(os.path.join(spec["children"], uuid.uuid4().hex + ".json"), {})
 
 
 def save(path, extra):

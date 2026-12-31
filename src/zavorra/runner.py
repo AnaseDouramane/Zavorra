@@ -537,6 +537,10 @@ class Runner:
         if out.exists():
             result = json.loads(out.read_text(encoding="utf-8"))
             result["lines"] = [(result["tests"], result["lines"])]
+            for told in children.glob("*.lines"):
+                for line in told.read_bytes().split(b"\n")[:-1]:
+                    test, path, number = json.loads(line)
+                    result["lines"].append(([test], [(path, number, [0])]))
             for child in children.glob("*.json"):
                 extra = json.loads(child.read_text(encoding="utf-8"))
                 result["lines"].append((extra["tests"], extra["lines"]))
@@ -572,7 +576,7 @@ class Runner:
             "PYTHONHASHSEED": seed,
             # What Hypothesis learns from broken code is not worth keeping.
             "HYPOTHESIS_STORAGE_DIRECTORY": str(work / "hypothesis"),
-            **os.environ,
+            **{name: value for name, value in os.environ.items() if name != "ZAVORRA_PID"},
             "PYTHONPATH": str(_INJECT) + (os.pathsep + path if path else ""),
             "ZAVORRA_SPEC": str(work / "spec.json"),
         }
