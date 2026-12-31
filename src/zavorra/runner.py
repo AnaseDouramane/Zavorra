@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import os
 import re
@@ -27,7 +28,7 @@ _INJECT = Path(__file__).parent / "inject"
 MIN_TIMEOUT = 20.0
 MIN_MEMORY = 2 * 1024**3
 SEED = "0"  # for the order of sets
-PROBE_SECONDS = 1.0  # seconds to look for a call in which a piece matters
+PROBE_SECONDS = 1.5  # seconds to look for a call in which a piece matters
 PROBE_TESTS = 3  # tests to start from
 MAX_WATCH = 60.0  # seconds of tests, too many to run them again and again
 _PROBE = """
@@ -82,6 +83,7 @@ class Runner:
         self.python = python
         self.pytest_args = list(pytest_args)
         self.runs = 0
+        self._numbers = itertools.count(1)
         self._baseline: Baseline | None = None
         self.blind: list[str] = []  # tests that can look at the files on disk
         self._server: Server | None = None
@@ -235,6 +237,13 @@ class Runner:
                 self._server = None
         self._no_server = self._server is None
 
+    def is_fast(self, sources: Mapping[Path, str]) -> bool:
+        """Whether a fork can run these `sources`."""
+        self.prepare(sources, 9)
+        return (
+            self._server is not None and self._fork(self._server, _real(sources), None)[0] == "fit"
+        )
+
     def _sample(self) -> frozenset[str]:
         """Tests that reach the change, to see whether a fork gives the same result."""
         assert self._baseline is not None
@@ -357,6 +366,7 @@ class Runner:
         work = Path(tempfile.mkdtemp(dir=self._temporary))
         spec = self._spec(work, files, tests or frozenset(), stop)
         spec["watch"], spec["probe"] = watch, probe
+        spec["random"] = None if watch or probe else next(self._numbers)
         busy = self._processors() * (10 if watch else 1)  # all that it notes takes time
         times = {test: self._baseline.times.get(test, 0) for test in tests or ()}
         needed = (sum(times.values()) + self._baseline.setup) * (10 if watch else 1)

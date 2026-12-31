@@ -164,6 +164,14 @@ NO_FORKS = not hasattr(os, "fork")
             "returns 2",
             "never ends",
         ),
+        (
+            "def twice(g):\n    def inner(x):\n        if not x:\n            return None\n"
+            "        return g(x) * 2\n\n    return inner\n\n\n@twice\ndef f(x):\n    return x\n",
+            "f(5) == 10",
+            "x = 0",
+            "returns None",
+            "returns 0",
+        ),
     ],
 )
 def test_a_call_in_which_it_matters(project, capsys, code, test, call, with_it, without):
@@ -173,7 +181,8 @@ def test_a_call_in_which_it_matters(project, capsys, code, test, call, with_it, 
     project.write("test_app.py", f"from app import f\n\ndef test_f():\n    assert {test}\n")
     main(["--json"])
     examples = [f["example"] for f in json.loads(capsys.readouterr().out)["findings"]]
-    assert {"weak": False, "call": call, "with": with_it, "without": without} in examples
+    example = {"call": call, "with": with_it, "without": without, "only_error": False}
+    assert example in examples
 
 
 @pytest.mark.skipif(NO_FORKS, reason="needs forks")
@@ -199,3 +208,19 @@ def test_other_calls_cannot_do_harm(project, capsys):
     assert "name = str(name)" in [finding["code"] for finding in findings]
     assert not list(project.root.glob("*x.txt")) + list(project.root.glob("*[yz].txt"))
     assert set(project.read("log")) == {"a"}
+
+
+@pytest.mark.skipif(NO_FORKS, reason="needs forks")
+def test_a_check_that_only_changes_the_error(project, capsys):
+    project.write("app.py", "import os\n")
+    project.commit()
+    project.write(
+        "app.py",
+        "import os\n\n\ndef f(x):\n    if x is None:\n        raise ValueError('no x')\n"
+        "    return x + 1\n",
+    )
+    project.write("test_app.py", "from app import f\n\ndef test_f():\n    assert f(1) == 2\n")
+    main([])
+    assert (
+        "changes only the error with x = None: raises ValueError, without it raises TypeError"
+    ) in capsys.readouterr().out

@@ -44,7 +44,7 @@ class Effect:
     detail: str = ""
     test: str = ""  # one where it can be seen
     alone: bool = True  # not only when the rest goes too
-    # A call in which it matters ("call", "with", "without"), though no test makes one.
+    # A call in which it matters ("call", "with", "without"), though no test checks one.
     example: dict[str, Any] | None = None
     tried: int = 0  # calls that no test makes, in which it does not
 

@@ -9,6 +9,7 @@ write files, start programs or reach a network.
 
 import datetime
 import decimal
+import dis
 import enum
 import fcntl
 import fractions
@@ -32,6 +33,8 @@ CALLS = 3  # of the function, to start from
 SECONDS = 0.5  # for one call
 VALUES = 60  # that a generator gives
 ENOUGH = 400  # calls
+AS_IT_IS = "the arguments of a test"
+_RAISES = dis.opmap["RAISE_VARARGS"]
 _WRONG_USE = {"TypeError", "AttributeError", "NameError", "UnboundLocalError"}
 _LOCAL = {
     "socket.__new__",
@@ -59,20 +62,20 @@ _tool = None
 _end = None
 _forked = False  # in one of the forks
 _refused = False
-_function = None
-_versions = ()  # with the piece and without it: function -> code
-_targets = {}  # code -> function
+_code = None  # that of the function
+_free = {}  # name -> value, from the function around it
+_twins = {}  # code with the piece -> code without it
+_changes_too = []  # function, its code with the piece, and without it
 _seen = []  # the arguments of the calls so far
 _kinds = set()
 _result = {"tried": 0, "same": 0, "example": None}
-_weak = None
+_weak = None  # an example in which only the error is another
 
 
-def prepare(functions, versions):
-    """Those that the piece is in, and the code of all that change, with it and without it."""
-    global _versions
-    _versions = versions
-    _targets.update({versions[0].get(each, each.__code__): each for each in functions})
+def prepare(twins, changes):
+    """`twins`: the code of the function, with the piece -> without it. `changes`: all others."""
+    _twins.update(twins)
+    _changes_too.extend(changes)
 
 
 def start():
@@ -85,7 +88,7 @@ def start():
     watch._work = os.path.dirname(overlay.spec["out"])
     monitoring.use_tool_id(_tool, "zavorra probe")
     monitoring.register_callback(_tool, monitoring.events.PY_START, _on_start)
-    for code in _targets:
+    for code in _twins:
         monitoring.set_local_events(_tool, code, monitoring.events.PY_START)
     monitoring.restart_events()
     sys.addaudithook(_on_audit)
@@ -98,13 +101,14 @@ def found():
 
 
 def _on_start(code, offset):
-    global _function, _end
+    global _code, _free, _end
     if _forked or threading.current_thread() is not threading.main_thread():
         return None
-    _function = _targets.get(code)
-    if _function is None or code.co_flags & 0x200:  # an asynchronous generator
+    if code not in _twins or code.co_flags & 0x200:  # an asynchronous generator
         return sys.monitoring.DISABLE
     frame = sys._getframe(1)
+    _code = code
+    _free = {name: frame.f_locals[name] for name in code.co_freevars if name in frame.f_locals}
     given = _arguments(code, frame.f_locals)
     kind = tuple(type(value) for value in given.values())
     if kind in _kinds and len(_seen) >= 1 and len(_kinds) < CALLS and len(_seen) < 20:
@@ -113,6 +117,9 @@ def _on_start(code, offset):
     _kinds.add(kind)
     if _end is None:
         _end = time.monotonic() + overlay.spec["probe"]["seconds"]
+        # The limit of the test does not count on all these forks.
+        signal.setitimer(signal.ITIMER_PROF, 0)
+        overlay.limit_time(time.process_time() + 60)
     try:
         _try_others(code, given, frame.f_globals)
     except OSError:  # no more processes, or files
@@ -158,24 +165,25 @@ def _try_others(code, given, everywhere):
         if not _differ(before, after):
             _result["same"] += before["how"] != "raises" and not before["unclear"]
             continue
-        # Weak: what the function was not made for, or an error in place of another.
-        weak = before["how"] == "raises" and (
-            before["text"] in _WRONG_USE or after["how"] in ("raises", "never ends")
-        )
-        if weak and _weak is not None:
-            continue
+        only_error = False
+        if before["how"] == "raises":
+            if not before["explicit"] and before["text"] in _WRONG_USE:
+                continue  # it was not made for this
+            only_error = after["how"] == "raises"
+            if only_error and (_weak is not None or not before["explicit"]):
+                continue
         # Not by chance?
         if _differ(before, _outcome(0, given, changes, everywhere) or {}):
             continue
         if _differ(after, _outcome(1, given, changes, everywhere) or {}):
             continue
         example = {
-            "weak": weak,
-            "call": ", ".join(f"{name} = {text}" for name, text, _ in changes),
+            "call": ", ".join(f"{name} = {text}" for name, text, _ in changes) or AS_IT_IS,
             "with": _say(before, after),
             "without": _say(after, before, "another "),
+            "only_error": only_error,
         }
-        if weak:
+        if only_error:
             _weak = example
         else:
             _result["example"] = example
@@ -198,23 +206,27 @@ def _say(this, that, another=""):
     names = this["left"].keys() | that["left"].keys()
     names = [name for name in names if this["left"].get(name) != that["left"].get(name)]
     if not names:
-        return f"prints {another or 'some'}text".replace("another ", "other ")
+        return "prints something else" if another else "prints something"
     name = min(names, key=lambda name: ("." not in name, len(name), name))
     return f"leaves another {name}" if another else f"leaves one {name}"
 
 
 def _changes(code, given, everywhere):
     """What to call it with: each time some names, how to write them, and how to set them."""
+    yield []
     spec = overlay.spec["probe"]
     words = set(spec["words"])
     named = [everywhere[word] for word in sorted(words & everywhere.keys())]
     constants = [each for each in named if type(each) in _plain] + spec["constants"]
     samples = [_samples[word] for word in _samples if word in words]
+    if words & {"Exception", "BaseException", "RuntimeError"}:
+        samples.append(_Broken())
     is_method = "." in code.co_qualname and next(iter(given), "") in ("self", "cls", "mcs")
     ways = []  # for each name, all that it could be
     for n, (name, value) in enumerate(given.items()):
         if not (n == 0 and is_method):
             others = [seen[name] for seen in _seen if name in seen and type(seen[name]) in _simple]
+            others += _parts(each for other, each in given.items() if other != name)
             values = list(_values(value, constants, samples, others))
             ways.append((name in words, [_argument(name, each) for each in values]))
         ways.extend(_attributes(name, value, constants, samples, words))
@@ -237,10 +249,32 @@ def _changes(code, given, everywhere):
             yield [draw.choice(way) for way in draw.sample(every, min(len(every), 2))]
 
 
+class _Broken:
+    """Something that cannot be used in any way."""
+
+    def _raise(self, *args):
+        raise RuntimeError("broken")
+
+    __str__ = __repr__ = __len__ = __iter__ = __bool__ = __int__ = __float__ = _raise
+    __eq__ = __lt__ = __gt__ = __le__ = __ge__ = __add__ = __contains__ = __getitem__ = _raise
+    __hash__ = object.__hash__
+
+
 _plain = {bool, int, float, str}
 _simple = {
     bool, int, float, complex, str, bytes, type(None), list, tuple, dict, set, frozenset,
 }  # fmt: skip
+
+
+def _parts(values):
+    """What the other arguments hold: a name of a column among the names of all, perhaps."""
+    parts = []
+    for value in values:
+        if type(value) in (list, tuple, dict, set):
+            parts.extend(list(value)[:3])
+        elif type(value) in (str, int):
+            parts.append(value)
+    return [part for part in parts if type(part) in (str, int)][:4]
 
 
 def _argument(name, value):
@@ -250,11 +284,13 @@ def _argument(name, value):
     return name, _write(value), change
 
 
-def _attribute(name, attribute, value):
+def _attribute(name, owner, attribute, value):
     def change(arguments):
         object.__setattr__(arguments[name], attribute, value)
 
-    return f"{name}.{attribute}", _write(value), change
+    private = f"_{type(owner).__name__.lstrip('_')}__"
+    shown = attribute.replace(private, "__", 1) if attribute.startswith(private) else attribute
+    return f"{name}.{shown}", _write(value), change
 
 
 def _global(name, value, everywhere):
@@ -266,7 +302,7 @@ def _global(name, value, everywhere):
 
 def _write(value):
     try:
-        text = repr(value)
+        text = "an object that raises errors" if type(value) is _Broken else repr(value)
     except Exception:
         text = type(value).__qualname__
     if type(value).__name__.endswith("_iterator"):
@@ -280,10 +316,10 @@ def _attributes(name, value, constants, samples, words):
     if type(value) in _simple or isinstance(value, (type, types.ModuleType, enum.Enum)):
         return
     for attribute, held in list((watch._attributes(value) or {}).items())[:40]:
-        if type(held) in _simple and isinstance(attribute, str):
+        if type(held) in _simple and isinstance(attribute, str) and attribute[-2:] != "__":
             likely = attribute in words
-            values = list(_values(held, constants, samples, []))[: 30 if likely else 6]
-            yield likely, [_attribute(name, attribute, each) for each in values]
+            values = list(_values(held, constants, samples, []))[: 30 if likely else 12]
+            yield likely, [_attribute(name, value, attribute, each) for each in values]
 
 
 def _values(value, constants, samples, others):
@@ -295,7 +331,7 @@ def _values(value, constants, samples, others):
         try:
             key = (type(each), repr(each))
         except Exception:
-            continue
+            key = (type(each), id(each))
         if key not in seen and key != (kind, repr(value) if kind in _simple else None):
             seen.add(key)
             yield each
@@ -308,12 +344,12 @@ def _some(value, kind, fitting, constants, samples, others):
     elif kind is int:
         yield from (0, -1, 1, value + 1, value - 1)
         yield from (near for each in fitting[:4] for near in (each + 1, each - 1))
-        yield from (-value, 2, 1000)
+        yield from (1000, -value, 2)
     elif kind is float:
         yield from (0.0, -value, value + 0.5, 1.0, -1.0, float("inf"), float("nan"))
     elif kind is str:
         yield from ("", " ", value + " ", " " + value, value[:-1], value[1:], value.upper())
-        yield from (value.lower(), value + value, value + "\n", "é", "0", "a b", "-1")
+        yield from (value.lower(), value + value, value + "\n", "é", "\ud800", "0", "a b", "-1")
         yield from (each for text in fitting[:4] for each in (value + text, text + value))
     elif kind is bytes:
         yield from (b"", value + b"\0", value[:-1], b"\xff")
@@ -346,7 +382,7 @@ def _some(value, kind, fitting, constants, samples, others):
         yield from (value + datetime.timedelta(1), value - datetime.timedelta(1))
         yield value.replace(year=1970)
     yield None
-    yield from others[:6]
+    yield from others[:8]
     yield from samples
     if value is None:
         yield from (0, 1, "", "a", [], {}, True, False)
@@ -359,7 +395,7 @@ def _outcome(version, given, changes, everywhere):
     if not child:
         try:
             os.close(reads)
-            _run(version, given, changes, writes)
+            _run(version, given, changes, everywhere, writes)
         finally:
             os._exit(1)
     os.close(writes)
@@ -384,6 +420,7 @@ def _outcome(version, given, changes, everywhere):
     ended_by = os.WTERMSIG(status) if os.WIFSIGNALED(status) else 0
     if ended_by in (signal.SIGPROF, signal.SIGVTALRM):  # it was busy all the time
         nothing = {"text": "", "result": "", "left": {}, "printed": "", "unclear": True}
+        nothing["explicit"] = False
         return {"how": "never ends", **nothing}
     return None
 
@@ -394,7 +431,7 @@ def _fork():
     return zavorra_server._fork()
 
 
-def _run(version, given, changes, writes):
+def _run(version, given, changes, everywhere, writes):
     global _forked
     _forked = True
     for each in (signal.SIGPROF, signal.SIGALRM, signal.SIGINT, signal.SIGTERM):
@@ -404,15 +441,20 @@ def _run(version, given, changes, writes):
     _cut_off(writes)
     printed = io.StringIO()
     sys.stdout = sys.stderr = printed
-    for function, code in _versions[version].items():
-        function.__code__ = code
+    for function, *codes in _changes_too:
+        function.__code__ = codes[version]
+    code = _twins[_code] if version else _code
+    cells = [
+        types.CellType(_free[name]) if name in _free else types.CellType()
+        for name in code.co_freevars
+    ]
+    function = types.FunctionType(code, everywhere, code.co_name, None, tuple(cells))
     arguments = dict(given)
     for _, _, change in changes:
         change(arguments)
-    code = _function.__code__
     how, value = "returns", None
     try:
-        value = _call(code, arguments)
+        value = _call(function, code, arguments)
         if isinstance(value, types.GeneratorType) and code.co_flags & 0x20:
             how, value = "yields", [each for each, _ in zip(value, range(VALUES), strict=False)]
         elif isinstance(value, types.CoroutineType) and code.co_flags & 0x80:
@@ -426,8 +468,7 @@ def _run(version, given, changes, writes):
         return
     result, unclear = watch._digest([value])
     left = {}
-    everywhere = _function.__globals__
-    names = {name for each in _versions for name in each.get(_function, code).co_names}
+    names = {*_code.co_names, *_twins[_code].co_names}
     here = arguments | {
         name: everywhere[name] for name in names if type(everywhere.get(name, len)) in _simple
     }
@@ -439,6 +480,7 @@ def _run(version, given, changes, writes):
     outcome = {
         "how": how, "text": watch._short(value), "result": result, "left": left,
         "printed": watch._digest([printed.getvalue()])[0], "unclear": unclear,
+        "explicit": how == "raises" and _is_explicit(value),
     }  # fmt: skip
     data = json.dumps(outcome).encode()
     while data:
@@ -446,7 +488,16 @@ def _run(version, given, changes, writes):
     os._exit(0)
 
 
-def _call(code, arguments):
+def _is_explicit(error):
+    """Whether the function itself raised it, with `raise`."""
+    trace = error.__traceback__
+    while trace.tb_next is not None:
+        trace = trace.tb_next
+    code = trace.tb_frame.f_code
+    return code in (_code, _twins[_code]) and code.co_code[trace.tb_lasti] == _RAISES
+
+
+def _call(function, code, arguments):
     names = code.co_varnames
     plain = names[: code.co_argcount]
     after = code.co_argcount + code.co_kwonlyargcount
@@ -457,7 +508,7 @@ def _call(code, arguments):
         after += 1
     if code.co_flags & 8:
         by_name |= arguments[names[after]] or {}
-    return _function(*(arguments[name] for name in plain), *more, **by_name)
+    return function(*(arguments[name] for name in plain), *more, **by_name)
 
 
 def _cut_off(keep):

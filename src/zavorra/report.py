@@ -174,7 +174,8 @@ def as_text(result: Result, style: Callable[[str, str], str]) -> str:
 
 
 def _example(example: dict[str, Any]) -> str:
-    return f"matters with {example['call']}: {example['with']}, without it {example['without']}"
+    what = "changes only the error" if example["only_error"] else "matters"
+    return f"{what} with {example['call']}: {example['with']}, without it {example['without']}"
 
 
 def _kinds(result: Result) -> list[str]:

@@ -320,3 +320,35 @@ def test_a_script_that_was_left_behind(app, capsys):
     err = capsys.readouterr().err
     assert "no test imports them: repro_bug.py, tool.py\n" in err
     assert "nothing in the project has their name: repro_bug.py\n" in err
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs forks")
+def test_a_removal_that_passes_now_and_then(app, capsys):
+    app.write(
+        "app.py",
+        f"import random\n\n\n{F}\n\ndef pick(x):\n    y = x\n    found = [2, 1]\n"
+        "    random.shuffle(found)\n    found.sort()\n    return found\n",
+    )
+    app.write(
+        "test_app.py",
+        "import app\n\ndef test_f():\n    assert app.f(1) == 1\n\n"
+        "def test_pick():\n    assert app.pick(0) == [1, 2]\n",
+    )
+    lines = found(capsys)
+    assert ("app.py", 9, 9) in lines
+    assert ("app.py", 12, 12) not in lines
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs forks")
+def test_a_test_that_fails_now_and_then_is_named(app, capsys):
+    app.write("app.py", f"{F}\n\ndef g(x):\n    y = x\n    return x\n")
+    app.write(
+        "test_app.py",
+        "import random\nimport app\n\ndef test_f():\n    assert app.f(1) == 1\n\n"
+        "def test_g():\n    assert app.g(1) == 1\n\n"
+        "def test_sometimes():\n    app.g(1)\n    assert random.random() < 0.8\n",
+    )
+    main(["--json"])
+    result = json.loads(capsys.readouterr().out)
+    lines = [(finding["start"], finding["end"]) for finding in result["findings"]]
+    assert (6, 6) in lines or "test_app.py::test_sometimes" in result["tests_left_out"]

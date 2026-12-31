@@ -32,7 +32,7 @@ def serve(channels, missing=(), early=False):
         return None  # a fork has none of the threads, and may wait for them for ever
     overlay.stop_noting_starts()
     changed = {code for modules in overlay.compiled.values() for _, code in modules}
-    codes = {code for module in changed for code in _outer_functions(module)}
+    codes = {code for module in changed for code in _functions_in(module)}
     for each in gc.get_objects():
         if type(each) is types.FunctionType and each.__code__ in codes:
             _functions.setdefault(each.__code__, []).append(each)
@@ -70,9 +70,9 @@ def _work(requests, replies, missing, early):
         try:
             with open(path, encoding="utf-8") as f:
                 spec = json.load(f)
-            patches = [] if early else _patches(spec["files"])
+            patches = {} if early else _patches(spec["files"])
             probe = spec.get("probe")
-            others = _patches(probe["files"]) if probe and patches is not None else []
+            others = _patches(probe["files"]) if probe and patches is not None else {}
         except SyntaxError:
             reply(done="invalid")
             continue
@@ -89,17 +89,18 @@ def _work(requests, replies, missing, early):
             os.setsid()
             os.close(replies)
             lines.close()
-            for function, code in patches:
-                function.__code__ = code
+            for before, after in patches.items():
+                for function in _functions.get(before, ()):
+                    function.__code__ = after
             if probe:
-                _prepare_probe(probe, dict(patches), dict(others))
+                _prepare_probe(probe, patches, others)
             if spec["watch"] and not early:
                 import zavorra_watch
 
                 for path, functions in spec["watch"]["files"].items():
                     for _, module in overlay.compiled.get(path, ()):
                         zavorra_watch.watch(module, functions)
-                    for _, code in patches:
+                    for code in patches.values():
                         zavorra_watch.watch_function(code, functions)
             return spec
         reply(child=child)
@@ -111,24 +112,31 @@ def _work(requests, replies, missing, early):
     os._exit(0)
 
 
-def _prepare_probe(probe, codes, others):
+def _prepare_probe(probe, patches, others):
+    """Find the function in both versions, and what else is not the same in them."""
     import zavorra_probe
 
-    modules = overlay.compiled.get(probe["file"], ())
-    inside = {code for _, module in modules for code in _outer_functions(module)}
-    functions = [
-        function
-        for code in inside
-        if code.co_firstlineno == probe["line"]
+    outer = [
+        code
+        for _, module in overlay.compiled.get(probe["file"], ())
+        for code in _functions_in(module, inside=False)
+    ]
+    here, there = (
+        {
+            code.co_qualname: code
+            for each in outer
+            for code in (version.get(each, each), *_functions_in(version.get(each, each)))
+            if code.co_firstlineno == probe["line"]
+        }
+        for version in (patches, others)
+    )
+    twins = {code: there[name] for name, code in here.items() if name in there}
+    changes = [
+        (function, patches.get(code, code), others.get(code, code))
+        for code in patches.keys() | others.keys()
         for function in _functions.get(code, ())
     ]
-    # What the server has is the code of neither, where they change.
-    before = {function: code for code, found in _functions.items() for function in found}
-    versions = ({}, {})
-    for function in codes.keys() | others.keys():
-        versions[0][function] = codes.get(function, before[function])
-        versions[1][function] = others.get(function, before[function])
-    zavorra_probe.prepare(functions, versions)
+    zavorra_probe.prepare(twins, changes)
 
 
 def _fork():
@@ -156,19 +164,19 @@ def _kill_all(child):
             os.kill(child, signal.SIGKILL)
 
 
-def _outer_functions(code):
-    """The functions of a module and of its classes, without those inside functions."""
+def _functions_in(code, inside=True):
+    """The functions of a module and of its classes, and those `inside` functions."""
     for const in code.co_consts:
         if isinstance(const, types.CodeType):
             if const.co_flags & 1:  # CO_OPTIMIZED: a function
                 yield const
-            else:
-                yield from _outer_functions(const)
+            if inside or not const.co_flags & 1:
+                yield from _functions_in(const, inside)
 
 
 def _patches(files):
-    """The functions to change, each with its new code. None: that is not enough."""
-    patches = []
+    """The code of the functions to change, before and after. None: that is not enough."""
+    patches = {}
     for path, source in files.items():
         for loader, old in overlay.compiled.get(path, ()):
             pairs = []
@@ -182,15 +190,24 @@ def _patches(files):
                 if new is None or not _compare(old, new, pairs):
                     return None
             for before, after in pairs:
-                functions = _functions.get(before)
-                if (
-                    not functions
-                    or before in overlay.started
-                    or before.co_freevars != after.co_freevars
-                ):
+                if before not in _functions or not _change(before, after, patches):
                     return None
-                patches.extend((function, after) for function in functions)
     return patches
+
+
+def _change(before, after, patches):
+    """Whether it can still change: not what it has done already, when it has run."""
+    if before.co_freevars != after.co_freevars:
+        return False
+    if before in overlay.started:
+        # A decorator, for example. The functions that it has made can still change.
+        inner = []
+        if not _compare(before, after, inner):
+            return False
+        if not all(_change(a, b, patches) for a, b in inner):
+            return False
+    patches[before] = after
+    return True
 
 
 def _compare(old, new, pairs):

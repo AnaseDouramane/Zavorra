@@ -16,6 +16,8 @@ from zavorra.runner import SEED, Baseline
 
 Group = list[Piece]
 OTHER_SEED = "1"
+MAX_SHAKE = 10.0  # seconds
+CHANCES = 8  # that a test gets to fail, when it does so now and then
 RARE = 8  # lines with a word, few enough to think that they go together
 
 
@@ -27,14 +29,17 @@ class Tests(Protocol):
     def still_failing(self, sources: dict[Path, str], tests: frozenset[str]) -> frozenset[str]: ...
 
     def failing(
-        self, sources: dict[Path, str], tests: frozenset[str], *, seed: str = SEED
-    ) -> frozenset[str]: ...
+        self, sources: dict[Path, str], tests: frozenset[str], stop: bool = False, *,
+        seed: str = SEED,
+    ) -> frozenset[str]: ...  # fmt: skip
 
     def unsteady(
         self, tests: frozenset[str], seed: str = SEED
     ) -> tuple[frozenset[str], frozenset[str]]: ...
 
     def lost(self) -> frozenset[str]: ...
+
+    def is_fast(self, sources: dict[Path, str]) -> bool: ...
 
     def blamed(self) -> frozenset[str]: ...
 
@@ -71,6 +76,7 @@ class Search:
         self._checking = False
         self._alone: frozenset[str] = frozenset()  # tests that fail when others do not run
         self._compared = False
+        self._taken_back: frozenset[str] = frozenset()  # tests whose pieces were
         self._always: frozenset[str] = frozenset()
         self._refused: Group = []
         self._rendered: dict[tuple[ChangedFile, bool, frozenset[int]], str] = {}
@@ -259,6 +265,7 @@ class Search:
     def _confirm(self) -> None:
         """Run every test on the result; when some fail, find which pieces they need."""
         self._checking = True
+        self._shake()
         while self.accepted:
             failing, unlucky = self._run_everything()
             if failing and not self._compared:
@@ -269,11 +276,13 @@ class Search:
             if failing:  # the same run again, for a test that fails now and then
                 failing &= self._run_everything(once=True)[0]
             if not failing:
-                if unlucky := self._only_unlucky(unlucky - self.dropped):
-                    self.accepted = [p for p in self.accepted if not self.reaching(p) & unlucky]
-                    continue
-                return
+                if not (unlucky := self._only_unlucky(unlucky - self.dropped)):
+                    return
+                self._take_back(unlucky, OTHER_SEED)
+                continue
             fresh = failing - self._always - self._alone
+            if not fresh and self._take_back(failing, SEED):
+                continue
             # Nothing new to learn from: trust no selection.
             self._always = self._always | fresh if fresh else self.tests
             candidates, self.accepted = self.accepted, []
@@ -281,6 +290,59 @@ class Search:
                 self._known.clear()
                 candidates = candidates[: len(candidates) // 2]
             self._repair(candidates)
+
+    def _shake(self) -> None:
+        """Run the tests that reach what is gone some more times, each with other random numbers.
+
+        A test that passes only now and then without a line needs that line.
+        """
+        for _ in range(3):
+            tests = self._tests_for(self.accepted)
+            seconds = sum(self.baseline.times.get(test, 0) for test in tests)
+            times = min(CHANCES, int(MAX_SHAKE * self.jobs / max(seconds, 0.1)))
+            sources = self._sources(self.accepted, blank=True)
+            if not tests or not times or sources is None or not self.runner.is_fast(sources):
+                return
+            failing = self._sometimes(sources, tests, times)
+            if not failing:
+                return
+            by_themselves = self._sometimes(self.without([]) or {}, failing, CHANCES)
+            self._drop(by_themselves)
+            self._take_back(failing - by_themselves, SEED)
+
+    def _sometimes(
+        self, sources: dict[Path, str], tests: frozenset[str], times: int
+    ) -> frozenset[str]:
+        """Those that fail at least once."""
+        runs = self._pool.map(lambda _: self.runner.failing(sources, tests, True), range(times))
+        return frozenset().union(*runs)
+
+    def _take_back(self, failing: frozenset[str], seed: str) -> bool:
+        """Put back what makes these tests fail, though they passed when it went.
+
+        They leave something to chance. So each piece that they reach has to pass many times.
+        """
+        suspects = [piece for piece in self.accepted if self.reaching(piece) & failing]
+        if not suspects:
+            return False
+        self.accepted = [piece for piece in self.accepted if piece not in suspects]
+        times = 1 if seed != SEED else CHANCES
+        if failing & self._taken_back:
+            return True  # it has not helped before
+        self._taken_back |= failing
+        found = True
+        while found:  # some can go only after others
+            found = False
+            for piece in suspects:
+                sources = self._sources([*self.accepted, piece])
+                if sources is not None and all(
+                    not self.runner.failing(sources, failing, stop=seed == SEED, seed=seed)
+                    for _ in range(times)
+                ):
+                    self.accepted.append(piece)
+                    found = True
+            suspects = [piece for piece in suspects if piece not in self.accepted]
+        return True
 
     def _run_everything(self, once: bool = False) -> tuple[frozenset[str], frozenset[str]]:
         """The tests that fail with the result, and those that do when sets have another order.

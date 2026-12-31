@@ -191,10 +191,9 @@ def _line(code, line):
 def _note_starts(code):
     for const in code.co_consts if _tool is not None else ():
         if hasattr(const, "co_code"):
-            if const.co_flags & 1:  # a function; what is inside runs after it
+            if const.co_flags & 1:  # a function
                 sys.monitoring.set_local_events(_tool, const, sys.monitoring.events.PY_START)
-            else:
-                _note_starts(const)
+            _note_starts(const)
 
 
 def _note_start(code, offset):
@@ -229,6 +228,11 @@ def become(new):
     if "tempfile" in sys.modules:
         sys.modules["tempfile"].tempdir = None
     limit_each_test()
+    # A new process has other random numbers each time, so each fork has some of its own.
+    if spec["random"]:
+        for name in ("random", "numpy.random"):
+            if name in sys.modules:
+                sys.modules[name].seed(spec["random"])
 
 
 _now = None  # where to write the name of the running test, for when it never ends
