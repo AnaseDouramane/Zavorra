@@ -352,3 +352,21 @@ def test_a_test_that_fails_now_and_then_is_named(app, capsys):
     result = json.loads(capsys.readouterr().out)
     lines = [(finding["start"], finding["end"]) for finding in result["findings"]]
     assert (6, 6) in lines or "test_app.py::test_sometimes" in result["tests_left_out"]
+
+
+def test_a_line_that_cleans_up_for_the_next_test(app, capsys):
+    app.write(
+        "app.py",
+        f"{F}\n\nstate = {{}}\n\n\ndef enter(x):\n    state['x'] = x\n\n\ndef leave():\n"
+        "    state.pop('x')\n\n\ndef get(default):\n    if 'x' not in state:\n"
+        "        return default\n    return state['x']\n",
+    )
+    app.write(
+        "test_app.py",
+        "import app\n\ndef test_f():\n    assert app.f(1) == 1\n\n"
+        "def test_get():\n    assert app.get(0) == 0\n    app.enter(5)\n"
+        "    assert app.get(0) == 5\n    app.leave()\n\n"
+        "def test_again():\n    app.enter(0)\n    assert app.get(0) == 0\n    app.leave()\n",
+    )
+    lines = found(capsys)
+    assert ("app.py", 16, 17) not in lines

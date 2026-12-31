@@ -325,23 +325,38 @@ class Search:
         suspects = [piece for piece in self.accepted if self.reaching(piece) & failing]
         if not suspects:
             return False
-        self.accepted = [piece for piece in self.accepted if piece not in suspects]
-        times = 1 if seed != SEED else CHANCES
+        inside = {id(piece) for piece in suspects}
+        self.accepted = [piece for piece in self.accepted if id(piece) not in inside]
         if failing & self._taken_back:
             return True  # it has not helped before
         self._taken_back |= failing
-        found = True
-        while found:  # some can go only after others
-            found = False
-            for piece in suspects:
-                sources = self._sources([*self.accepted, piece])
-                if sources is not None and all(
-                    not self.runner.failing(sources, failing, stop=seed == SEED, seed=seed)
-                    for _ in range(times)
-                ):
-                    self.accepted.append(piece)
-                    found = True
-            suspects = [piece for piece in suspects if piece not in self.accepted]
+
+        def fails(group: Group, times: int) -> int:
+            sources = self._sources([*self.accepted, *group])
+            if sources is None:
+                return times
+            runs = self._pool.map(
+                lambda _: self.runner.failing(sources, failing, stop=seed == SEED, seed=seed),
+                range(times),
+            )
+            return sum(map(bool, runs))
+
+        times = 1 if seed != SEED else CHANCES
+        if fails(suspects, times) == times:
+            times = min(times, 2)  # nothing is left to chance: another test hid it
+        groups, refused, news = [suspects], list[Piece](), False
+        while groups:
+            group = groups.pop(0)
+            if not fails(group, 1) and not (times > 1 and fails(group, times - 1)):
+                self.accepted.extend(group)
+                news = True
+            elif len(group) > 1:
+                half = len(group) // 2
+                groups[:0] = [group[:half], group[half:]]
+            else:
+                refused.extend(group)
+            if not groups and news:  # some can go only after others
+                groups, refused, news = [[piece] for piece in refused], [], False
         return True
 
     def _run_everything(self, once: bool = False) -> tuple[frozenset[str], frozenset[str]]:
