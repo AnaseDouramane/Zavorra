@@ -226,3 +226,19 @@ def test_a_check_that_only_changes_the_error(project, capsys):
     ) in capsys.readouterr().out
     main(["--no-examples"])
     assert "x = None" not in capsys.readouterr().out
+
+
+def test_what_depends_on_the_time_is_not_an_effect(project, capsys):
+    """With a clock so slow that most runs see the same time."""
+    project.write("app.py", "import time\n")
+    project.commit()
+    project.write(
+        "app.py",
+        "import time\n\n\ndef f(x):\n    x = [x, int(time.time() * 2)]\n    x.reverse()\n"
+        "    x.reverse()\n    x = list(x)\n    return x\n",
+    )
+    project.write("test_app.py", "from app import f\n\ndef test_f():\n    assert len(f(1)) == 2\n")
+    for jobs in ("1", "4"):
+        main(["--json", "--fresh", "-j", jobs])
+        findings = json.loads(capsys.readouterr().out)["findings"]
+        assert "unchecked" not in {f["effect"] for f in findings if f["start"] == 8}

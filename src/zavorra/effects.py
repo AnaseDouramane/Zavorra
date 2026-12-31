@@ -198,30 +198,40 @@ class _Comparison:
     def _in_tests(self, piece: Piece, others: Group) -> Effect | None:
         tests = self.search.reaching(piece)
         rest = [*others, piece]
-        ready = None
+        # What depends on the time differs between two runs with the piece there, if the one
+        # without it is between them or together with the first.
         if self.pool is not None:
-            now = [
-                self.pool.submit(self._marks, without, piece, tests)
-                for without in (rest, others, others, rest)
-            ]
-            after, before, again, ready = (each.result() for each in now)
+            after, before = self._together(rest, others, piece, tests)
+            if after is None:
+                return None
+            second, last = self._together(rest, others, piece, tests)
+            again = last
         else:
             after = self._marks(rest, piece, tests)
-        if after is None:
-            return None
-        if self.pool is None:
+            if after is None:
+                return None
             before, again = self._twice(others, piece, tests)
+            second = last = None
         if before is None or again is None:
             return Effect(UNKNOWN)
         effect = compare(before, again, after)
         if effect.kind in {WORK, UNCHECKED}:  # seen once, it could be chance
-            second = ready or self._marks(rest, piece, tests)
-            if second is None:
+            if self.pool is None:
+                second = self._marks(rest, piece, tests)
+                last = self._marks(others, piece, tests)
+            if second is None or last is None:
                 return Effect(UNKNOWN)
-            other = compare(before, again, second)
+            other = compare(before, last, second)
             if other.kind != effect.kind:
                 return Effect(NOTHING if UNCHECKED not in {effect.kind, other.kind} else UNKNOWN)
         return effect
+
+    def _together(
+        self, rest: Group, others: Group, piece: Piece, tests: frozenset[str]
+    ) -> tuple[Marks | None, Marks | None]:
+        assert self.pool is not None
+        runs = [self.pool.submit(self._marks, group, piece, tests) for group in (rest, others)]
+        return runs[0].result(), runs[1].result()
 
     def _twice(
         self, without: Group, piece: Piece, tests: frozenset[str]
