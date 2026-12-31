@@ -1,0 +1,15 @@
+{
+  "name": "zavorra",
+  "owner": {
+    "name": "Anase Douramane",
+    "url": "https://github.com/AnaseDouramane"
+  },
+  "description": "Find the lines you added that no test needs",
+  "plugins": [
+    {
+      "name": "zavorra",
+      "source": "./",
+      "description": "After a change, find the lines that no test needs, and take them out or test them"
+    }
+  ]
+}

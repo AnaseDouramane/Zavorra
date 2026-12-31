@@ -292,8 +292,10 @@ class Search:
             return self.tests, frozenset()
         if once:
             return self.runner.failing(sources, self.tests), frozenset()
+        reaching = self._tests_for(self.accepted)  # the others have nothing to do with sets
         first, second = self._pool.map(
-            lambda seed: self.runner.failing(sources, self.tests, seed=seed), (SEED, OTHER_SEED)
+            lambda run: self.runner.failing(sources, run[0], seed=run[1]) if run[0] else run[0],
+            ((self.tests, SEED), (reaching, OTHER_SEED)),
         )
         return first, second
 

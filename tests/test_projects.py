@@ -307,3 +307,16 @@ def test_tests_that_look_at_the_disk_are_named(app, capsys):
         "test_app.py::test_starts",
     ]
     assert "test_app.py::test_reads" in err
+
+
+def test_a_script_that_was_left_behind(app, capsys):
+    app.write("app.py", UNUSED)
+    app.write("repro_bug.py", "import app\n\nprint(app.f(3))\n")
+    app.write("tool.py", "print(1)\n")
+    app.write("README.md", "Run `python tool.py`.\n")
+    assert found(capsys) == [("app.py", 5, 6)]
+    app.write("app.py", UNUSED + "\n")
+    main([])
+    err = capsys.readouterr().err
+    assert "no test imports them: repro_bug.py, tool.py\n" in err
+    assert "nothing in the project has their name: repro_bug.py\n" in err

@@ -8,15 +8,20 @@ the function around it does is compared (see `inject/zavorra_watch.py`).
 
 from __future__ import annotations
 
+import os
+from collections import defaultdict
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
-from zavorra.pieces import Piece
+from zavorra.changes import ChangedFile, git
+from zavorra.errors import ZavorraError
+from zavorra.pieces import WORD, Piece
 from zavorra.search import Group, Search
 
+UNUSED = "unused"  # nothing that stays has its name
 NEVER = "never runs"
 NOTHING = "nothing"
 WORK = "work"  # the same, with less to do
@@ -36,6 +41,7 @@ class Effect:
     kind: str
     detail: str = ""
     test: str = ""  # one where it can be seen
+    alone: bool = True  # not only when the rest goes too
 
 
 class Watcher(Protocol):
@@ -57,6 +63,56 @@ def find_effects(
             search.runner.stop()
             raise
     return dict(zip(search.accepted, found, strict=True))
+
+
+def find_unused(root: Path, pieces: Group) -> dict[Piece, Effect]:
+    """The definitions whose names stand nowhere else in the project, not even in a comment.
+
+    A method that has the name of another counts as used.
+    """
+    named = {
+        piece: {name for name in piece.names if not name.startswith("__")}
+        for piece in pieces
+        if piece.scope is None and piece.names
+    }
+    named = {piece: names for piece, names in named.items() if len(names) == len(piece.names)}
+    if not named:
+        return {}
+    names = sorted(set().union(*named.values()))
+    patterns = [part for name in names for part in ("-e", name)]
+    try:
+        found = git(root, "grep", "-nwFIz", "--untracked", *patterns, "--", "*.py", "*.pyi")
+    except ZavorraError:
+        return {}
+    uses: dict[str, set[tuple[str, int]]] = defaultdict(set)
+    for each in found.split("\n"):
+        path, _, rest = each.partition("\0")
+        number, _, text = rest.partition("\0")
+        if number.isdigit():
+            for word in WORD.findall(text):
+                uses[word].add((os.path.realpath(root / path), int(number)))
+    own = {p: {(os.path.realpath(p.file.path), n) for n in p.deleted} for p in pieces}
+    gone = set().union(*own.values())
+    unused = {}
+    for piece, names_of_it in named.items():
+        used = set().union(*(uses[name] for name in names_of_it)) - own[piece]
+        if not used:
+            unused[piece] = Effect(UNUSED, "nothing in the project uses it")
+        elif used <= gone:
+            unused[piece] = Effect(UNUSED, "only lines that can go use it")
+    return unused
+
+
+def is_left_behind(root: Path, file: ChangedFile) -> bool:
+    """Whether a file is new and nothing has its name: a script to try something, perhaps."""
+    name = Path(file.name).stem
+    if file.old_source is not None or not name.isidentifier() or name.startswith("__"):
+        return False
+    try:
+        found = git(root, "grep", "-lwFIz", "--untracked", "-e", name)
+    except ZavorraError:  # it finds nothing
+        return True
+    return not {each for each in found.split("\0") if each} - {file.name}
 
 
 class _Comparison:
@@ -88,10 +144,10 @@ class _Comparison:
                     return Effect(UNKNOWN)
                 other = compare(before, again, second)
                 if other.kind != effect.kind:
-                    return Effect(
+                    effect = Effect(
                         NOTHING if UNCHECKED not in {effect.kind, other.kind} else UNKNOWN
                     )
-            return effect
+            return replace(effect, alone=not others)
         return Effect(UNKNOWN)
 
     def _twice(

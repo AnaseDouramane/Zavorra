@@ -88,4 +88,23 @@ def test_a_method_that_another_class_has_too(project, capsys):
     main([])
     out = capsys.readouterr().out
     assert "same results without it, with more work" in out
-    assert "2 only save work" in out
+    assert "2 run in tests, only to save work" in out
+
+
+def test_names_that_nothing_uses(project, capsys):
+    project.write("app.py", "import os\n")
+    project.write("script.py", "import app\n\napp.used()\n")
+    project.commit()
+    project.write(
+        "app.py",
+        "import os\n\nLIMIT = 3\n\n\ndef f(x):\n    return x\n\n\ndef used():\n    return 1\n"
+        "\n\ndef above(x):\n    return x > LIMIT\n",
+    )
+    project.write("test_app.py", "import app\n\ndef test_f():\n    assert app.f(1) == 1\n")
+    main(["--json"])
+    findings = json.loads(capsys.readouterr().out)["findings"]
+    assert [(finding["code"], finding["reason"]) for finding in findings] == [
+        ("LIMIT = 3", "only lines that can go use it"),
+        ("def used():", "no test runs it"),
+        ("def above(x):", "nothing in the project uses it"),
+    ]

@@ -9,13 +9,13 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from zavorra.changes import Change
-from zavorra.effects import NEVER, NOTHING, UNCHECKED, UNKNOWN, WORK, Effect
+from zavorra.effects import NEVER, NOTHING, UNCHECKED, UNKNOWN, UNUSED, WORK, Effect
 from zavorra.pieces import FilePieces, Piece
 from zavorra.search import Search
 
 NEVER_RUNS = "no test runs it"
 UNNOTICED = "tests run it, none fails without it"
-UNUSED = "no test fails without it"
+NOT_NEEDED = "no test fails without it"
 REASONS = {
     "if": "tests pass without the condition",
     "try": "tests pass without the try",
@@ -24,11 +24,13 @@ EFFECTS = {
     NOTHING: "tests run it, and it changes nothing",
     WORK: "same results without it, with more work",
 }
-KINDS = {  # for the last lines, with the number of lines of each kind
-    NOTHING: "change nothing in the tests that run them",
-    WORK: "only save work",
-    UNCHECKED: "change something that no test checks",
-    NEVER: "never run in a test",
+KINDS = {  # for the last lines, after the number of lines of each kind
+    UNUSED: "used by nothing that stays",
+    NOTHING: "run in tests, with no effect",
+    WORK: "run in tests, only to save work",
+    UNCHECKED: "run in tests, with an effect that none checks",
+    NEVER: "not run in any test",
+    UNKNOWN: "with an effect that could not be told",
 }
 
 
@@ -44,6 +46,7 @@ class Finding:
     effect: str = UNKNOWN
     detail: str = ""  # what changes without it
     test: str = ""  # one where that can be seen
+    alone: bool = True  # not only when the other lines go too
 
 
 @dataclass
@@ -103,14 +106,18 @@ def summarize(
 def _finding(piece: Piece, lines: int, search: Search, effect: Effect | None) -> Finding:
     effect = effect or Effect(NEVER if search.never_ran(piece) else UNKNOWN)
     if piece.kind == "delete" or (piece.kind == "try" and search.never_ran(piece)):
-        reason = NEVER_RUNS if search.never_ran(piece) else UNNOTICED if piece.scope else UNUSED
+        reason = NEVER_RUNS if search.never_ran(piece) else UNNOTICED if piece.scope else NOT_NEEDED
         if piece.kind == "try":
             reason = "no test makes it catch anything"
     else:
         reason = REASONS[piece.kind]
+    if effect.kind == UNUSED:
+        reason = effect.detail
     if effect.kind == UNCHECKED:
         reason = f"no test checks: {effect.detail}"
     reason = EFFECTS.get(effect.kind, reason)
+    if not effect.alone:
+        reason += ", once the others are gone"
     start = min(n for n in piece.deleted if n >= piece.start)
     code = piece.file.lines[start - 1].strip()
     # Around the body of an `if` only its first line goes, unless there is an `else`.
@@ -126,6 +133,7 @@ def _finding(piece: Piece, lines: int, search: Search, effect: Effect | None) ->
         effect.kind,
         effect.detail,
         effect.test,
+        effect.alone,
     )
 
 
@@ -159,6 +167,8 @@ def _kinds(result: Result) -> list[str]:
     count: Counter[str] = Counter()
     for finding in result.findings:
         count[finding.effect] += finding.lines
+    if set(count) <= {UNKNOWN}:
+        return []
     known = [(count[kind], text) for kind, text in KINDS.items() if count[kind]]
     wide = max((len(str(number)) for number, _ in known), default=0)
     return [f"  {number:>{wide}} {text}" for number, text in known]

@@ -8,18 +8,20 @@ tests run. When one fails, those lines were needed, and only the tests to see it
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import random
 import threading
 import tomllib
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from run import HERE, JOBS, RESULTS, WORK, Skipped, check_out, run
 from zavorra.changes import read_change
 from zavorra.cli import split
-from zavorra.effects import find_effects
+from zavorra.effects import find_effects, find_unused
 from zavorra.pieces import FilePieces
 from zavorra.runner import Baseline, Runner
 from zavorra.search import Search
@@ -34,6 +36,30 @@ def judge(tree: Path, runner: Runner) -> tuple[list[FilePieces], Baseline, Searc
     loaded = baseline.loaded - baseline.test_files
     files = [parts for parts in files if os.path.realpath(parts.file.path) in loaded]
     return files, baseline, Search(files, baseline, runner, JOBS)
+
+
+def hide(tree: Path, hidden: frozenset[str]) -> None:
+    """Take the hidden tests out of the files: a name that only they use is used by nothing."""
+    names: dict[str, set[str]] = defaultdict(set)
+    for test in hidden:
+        file, _, rest = test.partition("::")
+        names[file].add(rest.split("[")[0])
+
+    def visit(body: list[ast.stmt], above: str, wanted: set[str], lines: list[str]) -> None:
+        for node in body:
+            if isinstance(node, ast.ClassDef):
+                visit(node.body, f"{above}{node.name}::", wanted, lines)
+            elif getattr(node, "name", None) and above + node.name in wanted:
+                first = min(n.lineno for n in (node, *node.decorator_list))
+                lines[first - 1 : node.end_lineno] = [""] * (node.end_lineno - first + 1)
+
+    for file, wanted in names.items():
+        path = tree / file
+        if path.suffix == ".py" and path.is_file():
+            source = path.read_text(encoding="utf-8")
+            lines = source.split("\n")
+            visit(ast.parse(source).body, "", wanted, lines)
+            path.write_text("\n".join(lines), encoding="utf-8")
 
 
 def measure(name: str, spec: dict[str, list[str]], sha: str) -> dict[str, object]:
@@ -52,16 +78,26 @@ def measure(name: str, spec: dict[str, list[str]], sha: str) -> dict[str, object
         hidden = baseline.passed - seen.passed
         # Only what has passed without anything gone can say something, wherever it runs.
         everything.prepare({parts.file.path: parts.file.source for parts in files}, 99)
+        hide(tree, hidden)
+        effects |= find_unused(tree, search.accepted)
+        run("git", "checkout", "-q", "-f", sha, cwd=tree)
         findings = []
         for piece, effect in effects.items():
             lines = len(piece.deleted & search.files[piece.file].judged)
-            sources = search.without([piece]) or search.without(search.accepted)
             tests = whole.reaching(piece) & hidden
-            if not lines or sources is None:
+            if not lines:
                 continue
-            failing = everything.failing(sources, tests, stop=True) if tests else frozenset()
-            if failing:  # not by chance
-                failing = everything.failing(sources, tests)
+            alone = search.without([piece])
+            if alone is None or everything.failing(alone, search.reaching(piece), stop=True):
+                # It goes only with others: do these tests need it when those are gone?
+                rest = [other for other in search.accepted if other is not piece]
+                without, before = search.without(search.accepted), search.without(rest)
+            else:
+                without, before = alone, {}
+            failing = everything.failing(without or {}, tests, stop=True) if tests else tests
+            if failing:  # not by chance, and not because of the others
+                failing = everything.failing(without or {}, tests)
+                failing -= everything.failing(before or {}, failing)
             findings.append(
                 {
                     "file": piece.file.name,
@@ -70,6 +106,7 @@ def measure(name: str, spec: dict[str, list[str]], sha: str) -> dict[str, object
                     "lines": lines,
                     "effect": effect.kind,
                     "detail": effect.detail,
+                    "alone": before == {},
                     "needed": len(failing),
                     "reached": len(tests),
                 }

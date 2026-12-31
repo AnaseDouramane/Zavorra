@@ -15,7 +15,7 @@ from pathlib import Path
 
 from zavorra import __version__, last
 from zavorra.changes import Change, read_change, read_root
-from zavorra.effects import find_effects
+from zavorra.effects import find_effects, find_unused, is_left_behind
 from zavorra.errors import ZavorraError
 from zavorra.meaning import moved
 from zavorra.pieces import FilePieces
@@ -221,6 +221,9 @@ def _search(
     names = [parts.file.name for parts in ignored if parts.judged]
     if names:
         _say(f"zavorra: not judged, since no test imports them: {_some(names)}")
+    alone = [p.file.name for p in ignored if p.judged and is_left_behind(change.root, p.file)]
+    if alone:
+        _say(f"zavorra: new, and nothing in the project has their name: {_some(alone)}")
     if not any(parts.judged for parts in files):
         return Result(change.description, not_judged=names)
     if runner.blind:
@@ -233,6 +236,7 @@ def _search(
     with clock.watch(search):
         search.run()
         effects = find_effects(search, runner, jobs, clock.has_time)
+        effects |= find_unused(change.root, search.accepted)
     _progress_end()
     if search.dropped:
         _say(
