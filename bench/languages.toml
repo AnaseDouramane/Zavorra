@@ -86,15 +86,15 @@ build = "mvn -B -q test-compile -Drat.skip"
 language = "csharp"
 url = "https://github.com/FluentValidation/FluentValidation"
 setup = "if [ -e global.json ]; then git update-index --skip-worktree global.json; rm global.json; fi; dotnet restore"
-test = "dotnet test --logger 'trx;LogFileName=$OUT'"
-build = "dotnet build"
+test = "dotnet test -p:EnableSourceControlManagerQueries=false --logger 'trx;LogFileName=$OUT'"
+build = "dotnet build -p:EnableSourceControlManagerQueries=false"
 
 [Humanizer]
 language = "csharp"
 url = "https://github.com/Humanizr/Humanizer"
 setup = "if [ -e global.json ]; then git update-index --skip-worktree global.json; rm global.json; fi; dotnet restore"
-test = "dotnet test --logger 'trx;LogFileName=$OUT'"
-build = "dotnet build"
+test = "dotnet test -p:EnableSourceControlManagerQueries=false --logger 'trx;LogFileName=$OUT'"
+build = "dotnet build -p:EnableSourceControlManagerQueries=false"
 
 [monolog]
 language = "php"

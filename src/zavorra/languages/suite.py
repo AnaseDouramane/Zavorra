@@ -79,6 +79,7 @@ class Suite:
         self._blamed: set[str] = set()
         self._recent: list[str] = []  # the tests that failed, the last one first
         self._ends_well: dict[int, bool] = {}  # tools whose last word means something
+        self._broken = ""  # what a build that fails has said
         self._timeout: float | None = None
         self._running: set[subprocess.Popen[bytes]] = set()
         self._stopped = False
@@ -103,7 +104,7 @@ class Suite:
                 self.stop()
                 raise
         if not outcome.passed - {check.name for check in self.checks}:
-            tail = "\n".join(outcome.log.splitlines()[-25:])
+            tail = self._broken or _end(outcome.log)
             raise ZavorraError(
                 f"no test passes on the change as it is, so none can judge it\n{tail}"
             )
@@ -283,8 +284,12 @@ class Suite:
         else:
             errors = [_told(c, log, place) for c, log in zip(choice, logs, strict=True)]
             told = [(c, known) for c, known in zip(choice, errors, strict=True) if known]
+            name = choice[0].name
+            if choice[0].builds:
+                self._broken = f"{name}:\n{_end(logs[0])}"
+                if not told:  # the tests would run what was built before, whatever changes
+                    raise ZavorraError(f"this fails on the change as it is: {self._broken}")
             if not told:
-                name = choice[0].name
                 self._say(f"zavorra: not used, since it fails as it is: {name}{_first(logs)}")
                 return
             check, self._errors[told[0][0].name] = told[0]
@@ -728,6 +733,10 @@ def _told(check: Check, log: str, place: Workspace) -> Counter[str]:
         log = log.replace(copy, "")
     found = re.findall(check.errors, log, re.MULTILINE) if check.errors else []
     return Counter(" ".join(each) if isinstance(each, tuple) else each for each in found)
+
+
+def _end(log: str) -> str:
+    return "\n".join(log.splitlines()[-25:])
 
 
 def _first(logs: list[str]) -> str:
