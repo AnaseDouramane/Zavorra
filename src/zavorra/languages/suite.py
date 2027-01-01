@@ -124,8 +124,6 @@ class Suite:
                 raise
         if look and again is None and len(self.tools) > known:
             again, hits = self._trace()
-        if look and again is None and self._dark:
-            self._say("zavorra: could not tell which lines the tests run: all of them count as run")
         if again is not None:
             # When a test brings all of them down, such as by a port that the other run has,
             # nothing says that there are more.
@@ -142,6 +140,8 @@ class Suite:
             raise ZavorraError(
                 f"no test passes on the change as it is, so none can judge it\n{tail}"
             )
+        if look and again is None and self._dark:
+            self._say("zavorra: could not tell which lines the tests run: all of them count as run")
         if again is None and look and any(tool.knows_tests for tool in self.tools):
             again = self._tests_again()
         if again is not None:

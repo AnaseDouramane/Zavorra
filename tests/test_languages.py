@@ -219,7 +219,12 @@ SAMPLES = {
             "cart_test.go": """
                 package cart
 
-                import "testing"
+                import (
+                	"os"
+                	"testing"
+                )
+
+                func TestMain(m *testing.M) { os.Exit(m.Run()) }
 
                 func TestTotal(t *testing.T) {
                 	if Total([]int{1, 2}, 0) != 3 || Total([]int{1, 2}, 1) != 2 {
@@ -436,6 +441,11 @@ SAMPLES = {
             "tools/Report/Program.cs": """
                 System.Console.WriteLine(new Shop.Cart().Total(new[] { 1 }, 1));
             """,
+            "Directory.Build.props": """
+                <Project>
+                  <PropertyGroup><TreatWarningsAsErrors>True</TreatWarningsAsErrors></PropertyGroup>
+                </Project>
+            """,
             "src/Shop/Shop.csproj": """
                 <Project Sdk="Microsoft.NET.Sdk">
                   <PropertyGroup>
@@ -491,17 +501,22 @@ SAMPLES = {
 
                 public int Total(int[] prices)
                 {
-                    var sum = 0;
-                    foreach (var price in prices)
-                    {
-                        if (price < 0)
-                        {
-                            throw new ArgumentException("negative");
-                        }
-                        sum += price;
-                    }
                     _events.Add("total"); // -
-                    return sum;
+                    return Sum();
+
+                    int Sum()
+                    {
+                        var sum = 0;
+                        foreach (var price in prices)
+                        {
+                            if (price < 0)
+                            {
+                                throw new ArgumentException("negative");
+                            }
+                            sum += price;
+                        }
+                        return sum;
+                    }
                 }
             }
         """,
@@ -766,7 +781,9 @@ def test_only_the_lines_with_a_mark_go(name, project, capfd):
 
     arguments = ["--test", "make check"] if name == "make" else []
     assert main(["--apply", "--json", *arguments]) == 0
-    result = json.loads(capfd.readouterr().out)
+    out, err = capfd.readouterr()
+    result = json.loads(out)
+    assert "could not tell which lines" not in err
 
     assert _squeeze(project.read(sample.code)) == _squeeze(left)
     assert result["complete"]

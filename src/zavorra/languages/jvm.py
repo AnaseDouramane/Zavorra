@@ -35,7 +35,7 @@ _FIELDS = _set("field_declaration constant_declaration")
 _TYPES = _set("class_declaration enum_declaration interface_declaration record_declaration")
 _UNSEEN = _set("import_declaration line_comment block_comment static_initializer")
 _STRICT = [  # what makes an error of a warning
-    (r"(<(failOnWarnings?)>\s*)true", r"\1false"),
+    (r"(<(failOnWarnings?)>\s*)(?i:true)", r"\1false"),
     (r"<(arg|compilerArg)>\s*-Werror\s*</\1>", ""),
     (r"""(['"])-Werror\1""", r"\1-Xlint:none\1"),
 ]

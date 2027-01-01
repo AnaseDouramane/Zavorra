@@ -515,6 +515,8 @@ class CodePieces:
                     continue
                 if item.type.startswith("preproc_"):
                     continue
+                if item.type == "local_function_statement":  # often after the `return`
+                    continue
                 if item.type == "import_statement" or self._text(item, item)[:5] in _USE:
                     continue
                 own = self._code_in(_first_line(first), _last_line(item)) - self._below(item)

@@ -240,10 +240,11 @@ class GoTool(Toolchain):
                     if node.type != "function_declaration" or name is None or body is None:
                         continue
                     text = _text(name)
-                    if _TEST.fullmatch(text):
+                    given = _parameter(node)
+                    if _TEST.fullmatch(text) and given is not None:
                         row, column = body.start_point
                         begin = f'zvprobe.Begin("{text}")'
-                        given = _parameter(node)  # the end comes after that of parallel subtests
+                        # The end comes after that of parallel subtests.
                         texts[row + 1, column + 1] = (
                             f"{given}.Cleanup({begin});" if given else f"defer {begin}();"
                         )
@@ -260,11 +261,13 @@ class GoTool(Toolchain):
         return f"{package} {test or ANY}" if package else None
 
 
-def _parameter(function: Node) -> str:
-    """The name of its `t *testing.T`."""
-    parameters = function.child_by_field_name("parameters")
-    found = re.match(r"\(\s*(\w+)\s+\*", _text(parameters))
-    return "" if found is None or found[1] == "_" else found[1]
+def _parameter(function: Node) -> str | None:
+    """The name of its `t *testing.T`, if it has one. Nothing for what is not a test."""
+    parameters = _text(function.child_by_field_name("parameters"))
+    found = re.fullmatch(r"\(\s*((\w+)?\s*\*\s*(\w+\.)?[TF]\s*,?\s*)?\)", parameters)
+    if found is None:  # `TestMain(m *testing.M)`, or something that helps the tests
+        return None
+    return found[2] if found[2] and found[2] != "_" else ""
 
 
 def _text(node: Node | None) -> str:
