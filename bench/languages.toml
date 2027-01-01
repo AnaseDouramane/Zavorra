@@ -168,7 +168,7 @@ build = "go vet ./..."
 language = "javascript"
 new = true
 url = "https://github.com/validatorjs/validator.js"
-setup = "npm install --silent --no-audit --no-fund && npm run build --silent"
+setup = "npm install --silent --no-audit --no-fund --legacy-peer-deps && npm run build --silent"
 test = "npx mocha --require @babel/register --recursive --reporter xunit --reporter-option output=$OUT"
 
 [zod]

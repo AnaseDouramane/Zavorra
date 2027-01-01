@@ -40,12 +40,12 @@ A project with half of its tests is tested worse than most, so the share of need
 how a finding should be read, not how often Zavorra is wrong. What to look at is the difference
 between the rows: whether a call in which a line matters tells needed lines from needless ones.
 Twelve of these commits were looked at while the search for such calls was written. Without
-them, the four shares in the README are 17%, 64%, 64% and 33%, instead of 19%, 65%, 67% and 36%.
+them, the four shares in the README are 17%, 65%, 59% and 34%, instead of 19%, 66%, 63% and 35%.
 
 What came out: that a test runs the line is the best sign that it can go (19% needed, with a 95%
-interval from 12% to 27%, against 65%, from 53% to 75%, when no test runs it). A call in which
-it matters is a sign that it should stay (67%, from 51% to 85%, against 36%, from 23% to 47%,
-when 20 calls or more showed nothing), also among the lines that no test runs: 86% against 58%.
+interval from 13% to 27%, against 66%, from 54% to 76%, when no test runs it). A call in which
+it matters is a sign that it should stay (63%, from 48% to 80%, against 35%, from 23% to 46%,
+when 20 calls or more showed nothing), also among the lines that no test runs: 85% against 56%.
 Among those that tests do run there are too few such calls to tell.
 
 ## Other languages
@@ -81,7 +81,7 @@ uv run python bench/languages.py --report   # writes results/LANGUAGES.md
   were written after reading false alarms on commits of the first six projects. The report
   has the projects marked `new` in a row of their own: they were chosen when the rules were
   there, but a few bugs were fixed after a first, partial run on them.
-- The numbers are from commit `b97ed2a`. The times are for one process per commit (`-j1`), four
+- The numbers are from commit `57b54c8`. The times are for one process per commit (`-j1`), four
   commits at once, on 4 cores. By default Zavorra uses all the cores, and takes less.
 - What a finding does can depend on chance, when a test draws random numbers or fails now and
   then: another run can list a line more or less.

@@ -5,7 +5,7 @@ cases are often right and untested. Zavorra says what it can about each line: th
 uses it, that it changes nothing in the tests, that it only saves work, or what it does that no
 test looks at. But that is what happens *in your tests*. No tool can tell from them
 what your users do. For each entry, delete the line or write the test. With half of a project's
-tests hidden, the other half needed 65% of what no test had run, and 19% of what tests had run
+tests hidden, the other half needed 66% of what no test had run, and 19% of what tests had run
 without needing it: see [the benchmark](../bench/README.md#with-half-of-the-tests-hidden).
 
 **Your tests run without parts of your code.** A check such as `if not dry_run:` can be
