@@ -90,6 +90,7 @@ class Suite:
         self._lessons = Lessons(self.root, self._originals)
         self._broken = ""  # what a build that fails has said
         self._timeout: float | None = None
+        self._start = math.inf  # seconds that a try takes without the tests
         self._memory = 0  # bytes that the tests need
         self._patience = math.inf  # the same, for what has no timeout
         self._started = time.monotonic()
@@ -628,7 +629,7 @@ class Suite:
         if base is None:
             return 0.0, 0.0
         known = sum(base.times.values())
-        start = max(0.0, base.seconds - known) if known else 0.0
+        start = min(self._start, max(0.0, base.seconds - known)) if known else 0.0
         return start, 0.0 if known else base.seconds / max(1, len(base.passed))
 
     def _time_for(self, number: int, units: Iterable[str]) -> float:
@@ -641,7 +642,8 @@ class Suite:
             return max(MIN_ALONE, 2 * self._baseline.seconds)
         mine = [test for test, unit in tests.items() if unit in inside]
         start = 0.0 if self.tools[number].compiles else self._costs()[0]
-        return max(MIN_ALONE, 6 * (start + sum(times.get(test, 0.0) for test in mine)))
+        known = start + sum(times.get(test, 0.0) for test in mine)
+        return max(MIN_ALONE, min(6 * known, 2.5 * known + MIN_ALONE))
 
     def _is_first(self, check: Check) -> bool:
         """Whether to run it before the tests: they need it, or it is much faster."""
@@ -732,6 +734,7 @@ class Suite:
             clean, logs = True, []
             report = work / "report"
             tool.before(place.path)
+            started = time.monotonic()
             for command in tool.commands(place.path, report, some, stop, workers):
                 if quick:
                     command = tool.quickly(place.path, command)
@@ -745,6 +748,9 @@ class Suite:
             outcome.log += "\n".join(logs)
             outcome.clean[number] = clean
             cases = tool.read(place.path, report, "\n".join(logs))
+            if self._baseline is not None and any(case.seconds for case in cases):
+                rest = time.monotonic() - started - sum(case.seconds for case in cases)
+                self._start = min(self._start, max(0.0, rest))
             if not tool.knows_tests:
                 cases = [Case("", tool.name, "passed" if clean else "failed")]
             for case in cases:
