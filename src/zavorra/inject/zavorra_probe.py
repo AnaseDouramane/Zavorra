@@ -439,13 +439,13 @@ def _fork():
 
 def _run(version, given, changes, everywhere, writes):
     global _forked
+    if _lock is not None:
+        _lock()  # before Python refuses anything: that would include this
     _forked = True
     for each in (signal.SIGPROF, signal.SIGALRM, signal.SIGINT, signal.SIGTERM):
         signal.signal(each, signal.SIG_DFL)
     signal.setitimer(signal.ITIMER_PROF, SECONDS / 2)
     signal.setitimer(signal.ITIMER_REAL, SECONDS)
-    if _lock is not None:
-        _lock()
     _cut_off(writes)
     printed = io.StringIO()
     sys.stdout = sys.stderr = printed
@@ -543,7 +543,7 @@ def _make_lock():
         import ctypes
 
         libc = ctypes.CDLL(None)
-        prctl, syscall = libc.prctl, libc.syscall  # to look for them later would be refused
+        prctl, syscall = libc.prctl, libc.syscall
         create, add, restrict = (ctypes.c_long(number) for number in (444, 445, 446))
         version = syscall(create, None, ctypes.c_size_t(0), 1)
         if version < 1:
