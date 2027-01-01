@@ -47,6 +47,26 @@ shop/cart.py
 Each is code you do not need, or a test you do not have.
 ```
 
+And on code that many people use: [validator.js](https://github.com/validatorjs/validator.js) can
+tell whether a US bank routing number is valid. On
+[the commit that added it](https://github.com/validatorjs/validator.js/commit/19f11cf77685652d15ed516b1ecdaf477a5ee89b),
+Zavorra takes out the whole checksum:
+
+```diff
+   if (!isRoutingReg.test(str)) return false;
+
+   let checkSumVal = 0;
+-  for (let i = 0; i < str.length; i++) {
+-    if (i % 3 === 0) checkSumVal += str[i] * 3;
+-    else if (i % 3 === 1) checkSumVal += str[i] * 7;
+-    else checkSumVal += str[i] * 1;
+-  }
+   return (checkSumVal % 10 === 0);
+```
+
+Every test passes without it, in version 13.15.35 too, and a number with a wrong last digit becomes
+valid. That code is right and has to stay. What was missing is a test, and coverage says 100%.
+
 It judges your uncommitted changes, or else your branch. Your files are not touched unless
 you ask. Zavorra itself needs git and Python 3.12 or later, whatever your project is written in.
 

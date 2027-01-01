@@ -651,6 +651,7 @@ SAMPLES = {
         ["ruby"],
         {
             "Rakefile": "",
+            "spec/page_spec.rb": "raise 'there is no RSpec here'\n",
             "test/shared.rb": """
                 module Shared
                   def test_refuses

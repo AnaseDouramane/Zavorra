@@ -14,7 +14,21 @@ Written by `bench/languages.py --report` from the `.jsonl` files in `languages/`
 | Ruby | 3 | 9 | 0 | 168 | 16 (10%) | 39 s | 86 s |
 | **All** | 24 | 71 | 0 | 2268 | 389 (17%) | 88 s | 752 s |
 
-Commits left out, as they are in our environment: many tests fail (7), no test passes (4), the build fails (2), no test runs the files (1), tests that fail now and then (1).
+On projects it had never seen:
+
+| | Projects | Commits | Broken | Lines judged | Can go | Median time | Longest |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Go | 1 | 3 | 0 | 65 | 34 (52%) | 43 s | 90 s |
+| JavaScript | 1 | 3 | 0 | 76 | 15 (20%) | 24 s | 43 s |
+| TypeScript | 1 | 3 | 0 | 110 | 13 (12%) | 440 s | 514 s |
+| Rust | 1 | 3 | 0 | 54 | 1 (2%) | 528 s | 584 s |
+| Java | 1 | 3 | 0 | 67 | 2 (3%) | 195 s | 252 s |
+| C# | 1 | 3 | 0 | 255 | 14 (5%) | 338 s | 401 s |
+| PHP | 1 | 3 | 0 | 88 | 23 (26%) | 11 s | 76 s |
+| Ruby | 1 | 3 | 0 | 235 | 26 (11%) | 14 s | 190 s |
+| **All** | 8 | 24 | 0 | 950 | 128 (13%) | 160 s | 584 s |
+
+Commits left out, as they are in our environment: many tests fail (7), no test passes (5), the build fails (2), setup (2), no test runs the files (1), tests that fail now and then (1), zavorra (1).
 
 | Project | Commit | Judged | Can go | Tests | Seconds | Complete |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -89,3 +103,27 @@ Commits left out, as they are in our environment: many tests fail (7), no test p
 | grape | [28650585c1](https://github.com/ruby-grape/grape/commit/28650585c180d64f9b5e00b56d6ed07380ab709f) | 21 | 9 | 2347 | 60 | yes |
 | grape | [7b96beea14](https://github.com/ruby-grape/grape/commit/7b96beea14ae5749b24746de59ccf796510ddddd) | 10 | 0 | 3149 | 29 | yes |
 | grape | [adabadb6b2](https://github.com/ruby-grape/grape/commit/adabadb6b2bdbfb9945d2eca7e6250722fe67e13) | 23 | 2 | 3087 | 50 | yes |
+| cli | [8e4a757f82](https://github.com/urfave/cli/commit/8e4a757f8287580ac12b8adf995ffda3eddaf73f) | 12 | 0 | 2296 | 90 | yes |
+| cli | [d0309f1b32](https://github.com/urfave/cli/commit/d0309f1b32096a96b166cc219418d2d787772721) | 11 | 4 | 720 | 27 | yes |
+| cli | [30c5a98dd2](https://github.com/urfave/cli/commit/30c5a98dd2ca632588185b7acfd91bacb753dc75) | 42 | 30 | 903 | 43 | yes |
+| validator | [cbef5088f0](https://github.com/validatorjs/validator.js/commit/cbef5088f02d36caf978f378bb845fe49bdc0809) | 32 | 6 | 292 | 43 | yes |
+| validator | [a41c8deb6c](https://github.com/validatorjs/validator.js/commit/a41c8deb6c035c44c23bc1883316e25215acdf54) | 32 | 3 | 260 | 19 | yes |
+| validator | [19f11cf776](https://github.com/validatorjs/validator.js/commit/19f11cf77685652d15ed516b1ecdaf477a5ee89b) | 12 | 6 | 252 | 24 | yes |
+| zod | [0a76f3d7ba](https://github.com/colinhacks/zod/commit/0a76f3d7ba299084e505b55fe7adf65262e86c79) | 52 | 1 | 3962 | 440 | yes |
+| zod | [7dd7484802](https://github.com/colinhacks/zod/commit/7dd7484802b1351c8b81d3d523aadd876fcdf73e) | 38 | 9 | 2745 | 379 | yes |
+| zod | [f101d8cada](https://github.com/colinhacks/zod/commit/f101d8cada31bd99f2df5d5ce094c95b209b2950) | 20 | 3 | 4860 | 514 | yes |
+| chrono | [2e1cd2f5fa](https://github.com/chronotope/chrono/commit/2e1cd2f5fa942949a20735118379d0e48dced868) | 12 | 0 | 458 | 584 | no |
+| chrono | [3016c30014](https://github.com/chronotope/chrono/commit/3016c30014064bd1c67d285bd23c9e232b9efb80) | 32 | 0 | 418 | 528 | yes |
+| chrono | [7c4bf0b578](https://github.com/chronotope/chrono/commit/7c4bf0b5780f3f1391516a5eb12d58fa7ea67f23) | 10 | 1 | 415 | 482 | yes |
+| commons-cli | [a70f96b01e](https://github.com/apache/commons-cli/commit/a70f96b01ef2a8f714a57c188610ea3e965361e9) | 31 | 0 | 738 | 191 | yes |
+| commons-cli | [017364bf2d](https://github.com/apache/commons-cli/commit/017364bf2dbd24579056a8570db30e6535bf1623) | 17 | 1 | 1397 | 252 | yes |
+| commons-cli | [065c933b5d](https://github.com/apache/commons-cli/commit/065c933b5d0d19b55c523bab5d122fcdc3510a56) | 19 | 1 | 1369 | 195 | yes |
+| serilog | [6e6507c4f0](https://github.com/serilog/serilog/commit/6e6507c4f05acb2a1249444cf7bcda7d31524096) | 14 | 0 | 802 | 130 | yes |
+| serilog | [5844a9f6fa](https://github.com/serilog/serilog/commit/5844a9f6fa3fca56dab8175700ec5128cb3cbd4a) | 27 | 13 | 793 | 401 | yes |
+| serilog | [796456dcb4](https://github.com/serilog/serilog/commit/796456dcb4d7a776c14124cd27be022ee811b500) | 214 | 1 | 19 | 338 | yes |
+| phpdoc-parser | [8ce0d65bcd](https://github.com/phpstan/phpdoc-parser/commit/8ce0d65bcdd2c7f1c494746f4d1ee50d056f48fc) | 48 | 14 | 3534 | 76 | yes |
+| phpdoc-parser | [b9e61a61e3](https://github.com/phpstan/phpdoc-parser/commit/b9e61a61e39e02dd90944e9115241c7f7e76bfd8) | 24 | 7 | 3708 | 11 | yes |
+| phpdoc-parser | [af8e840551](https://github.com/phpstan/phpdoc-parser/commit/af8e840551031d254cfdb3a18a62c3470a309c10) | 16 | 2 | 1788 | 8 | yes |
+| liquid | [8ecb703d4d](https://github.com/Shopify/liquid/commit/8ecb703d4d5adb1a2b0c8b3d2510e21d018ee8d3) | 157 | 23 | 814 | 190 | yes |
+| liquid | [4b65a28722](https://github.com/Shopify/liquid/commit/4b65a287229599f09f5df5fe1a322e1ef44a25f7) | 58 | 1 | 864 | 14 | yes |
+| liquid | [5ec3008b37](https://github.com/Shopify/liquid/commit/5ec3008b37d934d71b17e77be45eb3b8e446a436) | 20 | 2 | 939 | 10 | yes |

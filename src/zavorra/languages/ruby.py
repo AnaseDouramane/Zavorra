@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -133,17 +134,17 @@ class Minitest(RubyTool):
 
 
 def find_tools(root: Path, files: Iterable[Path], args: Sequence[str]) -> list[Toolchain]:
-    found: dict[Path, Toolchain] = {}
-    for path in files:
-        folder = nearest(path, root, "Gemfile", "*.gemspec", ".rspec", "Rakefile")
-        if folder is None or folder in found:
-            continue
+    found: list[Toolchain] = []
+    folders = {nearest(path, root, "Gemfile", "*.gemspec", ".rspec", "Rakefile") for path in files}
+    for folder in sorted(folder for folder in folders if folder is not None):
         start = ["bundle", "exec"] if (folder / "Gemfile").exists() else []
-        if (folder / "spec").is_dir():
-            found[folder] = RSpec(root, folder, list(args), name="rspec", start=start)
-        elif (folder / "test").is_dir() and any(
+        rspec = any(folder.glob("spec/**/*_spec.rb"))
+        minitest = any(
             matches(r"[Mm]initest|ActiveSupport|test_helper|test/unit", test)
             for test in folder.glob("test/**/*.rb")
-        ):
-            found[folder] = Minitest(root, folder, list(args), name="minitest", start=start)
-    return list(found.values())
+        )
+        if rspec and (start or shutil.which("rspec") or not minitest):
+            found.append(RSpec(root, folder, list(args), name="rspec", start=start))
+        if minitest:
+            found.append(Minitest(root, folder, list(args), name="minitest", start=start))
+    return found
