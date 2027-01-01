@@ -171,6 +171,19 @@ def test_apply_puts_back_what_a_program_reads_from_the_disk(app, capsys):
     assert app.read("app.py") == UNUSED
 
 
+def test_apply_does_not_blame_the_change_for_tests_that_fail_anyway(app, monkeypatch, capsys):
+    states = []
+
+    def fails(judge, tests):
+        states.append(app.read("app.py") == UNUSED)
+        return tests
+
+    monkeypatch.setattr("zavorra.judge.PythonJudge.fails_on_disk", fails)
+    assert main(["--apply"]) == 0
+    assert states == [False, False, False, True]
+    assert app.read("app.py") != UNUSED
+
+
 def test_a_shallow_clone_says_what_to_do(app, tmp_path_factory, monkeypatch, capsys):
     app.commit()
     clone = tmp_path_factory.mktemp("clone")

@@ -323,9 +323,14 @@ def _apply(root: Path, result: Result, judging: list[Judge]) -> None:
         for judge in judging:
             if not (tests := frozenset(result.passing.get(judge.name, ()))):
                 continue
-            broken = judge.fails_on_disk(tests)
-            if broken:
-                broken &= judge.fails_on_disk(tests)
+            broken = tests
+            for _ in range(3):
+                broken = broken and broken & judge.fails_on_disk(tests)
+            if broken:  # or do they fail now and then, whatever is there?
+                last.undo(root)
+                for _ in range(2):
+                    broken = broken and broken - judge.fails_on_disk(tests)
+                last.apply(root, result)
             if broken:
                 raise ZavorraError(
                     "your files are as they were: with the lines gone from the disk, "
