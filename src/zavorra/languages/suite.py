@@ -677,6 +677,11 @@ class Suite:
         likely = frozenset([test for test in self._recent if test in tests][:LIKELY])
         return likely if cost > max(0.5, start) and 3 * len(likely) < len(tests) else frozenset()
 
+    def _note_start(self, cases: list[Case], seconds: float) -> None:
+        """What a try takes besides its tests. One that ends at a failure says too little."""
+        if any(case.seconds for case in cases) and all(case.status != "failed" for case in cases):
+            self._start = min(self._start, max(0.0, seconds - sum(c.seconds for c in cases)))
+
     def _costs(self) -> tuple[float, float]:
         """Seconds to start, and for a test with no time of its own."""
         base = self._baseline
@@ -802,9 +807,8 @@ class Suite:
             outcome.log += "\n".join(logs)
             outcome.clean[number] = clean
             cases = tool.read(place.path, report, "\n".join(logs))
-            if self._baseline is not None and any(case.seconds for case in cases):
-                rest = time.monotonic() - started - sum(case.seconds for case in cases)
-                self._start = min(self._start, max(0.0, rest))
+            if self._baseline is not None and outcome.ended:
+                self._note_start(cases, time.monotonic() - started)
             if not tool.knows_tests:
                 cases = [Case("", tool.name, "passed" if clean else "failed")]
             for case in cases:

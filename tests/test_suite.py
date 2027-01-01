@@ -10,7 +10,9 @@ import pytest
 
 from zavorra.languages import suite as module
 from zavorra.languages.suite import Outcome, Suite
+from zavorra.languages.toolchain import Case
 from zavorra.languages.tools import Command
+from zavorra.runner import Baseline
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="needs processes as on Unix")
 
@@ -74,3 +76,14 @@ def test_tests_that_one_run_has_not_seen_are_looked_for(suite, monkeypatch):
     monkeypatch.setattr(suite, "_tests_again", lambda: outcome("a", "b", "c"))
     assert suite.baseline().passed == {"a", "b", "c"}
     assert next(traced, None) is None
+
+
+def test_a_try_that_fails_at_once_does_not_say_how_long_one_takes(suite):
+    nothing = frozenset()
+    suite._baseline = Baseline(frozenset({"a"}), 50.0, nothing, 0, 0, nothing, times={"a": 1.0})
+    suite._where = {"a": (0, "a")}
+    suite.tools = [Command(suite.root, suite.root, name="python", line="python")]
+    suite._note_start([Case("a", "a", "failed", 1.0)], 1.5)
+    assert suite._time_for(0, ["a"]) > 100
+    suite._note_start([Case("a", "a", "passed", 1.0)], 11.0)
+    assert suite._time_for(0, ["a"]) == 2.5 * 11 + module.MIN_ALONE
