@@ -233,6 +233,7 @@ def report(projects: dict[str, dict[str, str]]) -> str:
         if not (record := json.loads(line)).get("skipped", "").endswith(" lines")
     ]
     done = [record for record in records if "skipped" not in record]
+    new = [record for record in done if "new" in projects[record["project"]]]
 
     def row(name: str, some: list[dict[str, Any]]) -> str:
         judged, gone = (sum(r[key] for r in some) for key in ("judged_lines", "unneeded_lines"))
@@ -248,14 +249,21 @@ def report(projects: dict[str, dict[str, str]]) -> str:
         "",
         "Written by `bench/languages.py --report` from the `.jsonl` files in `languages/`.",
         "",
-        "| | Projects | Commits | Broken | Lines judged | Can go | Median time | Longest |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
-    for language in dict.fromkeys(spec["language"] for spec in projects.values()):
-        some = [record for record in done if record["language"] == language]
-        if some:
-            out.append(row(LABELS.get(language, language.capitalize()), some))
-    out += [row("**All**", done), ""]
+
+    def table(some: list[dict[str, Any]]) -> list[str]:
+        rows = [
+            "| | Projects | Commits | Broken | Lines judged | Can go | Median time | Longest |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        ]
+        for language in dict.fromkeys(spec["language"] for spec in projects.values()):
+            if one := [record for record in some if record["language"] == language]:
+                rows.append(row(LABELS.get(language, language.capitalize()), one))
+        return [*rows, row("**All**", some), ""]
+
+    out += table([record for record in done if record not in new])
+    if new:
+        out += ["On projects it had never seen:", "", *table(new)]
     left_out = Counter(why(r["skipped"]) for r in records if r not in done)
     if left_out:
         told = ", ".join(f"{reason} ({times})" for reason, times in left_out.most_common())

@@ -153,3 +153,63 @@ language = "ruby"
 url = "https://github.com/ruby-grape/grape"
 setup = "bundle config set --local path ~/.cache/zavorra-bench/gems && bundle install --quiet"
 test = "bundle exec rspec --format json --out $OUT"
+
+# One more for each language, chosen when all of the above was there and before Zavorra had run
+# on any of them, to see how it does on code it was not tried out on.
+
+[cli]
+language = "go"
+new = true
+url = "https://github.com/urfave/cli"
+test = "go test -json ./..."
+build = "go vet ./..."
+
+[validator]
+language = "javascript"
+new = true
+url = "https://github.com/validatorjs/validator.js"
+setup = "npm install --silent --no-audit --no-fund && npm run build --silent"
+test = "npx mocha --require @babel/register --recursive --reporter xunit --reporter-option output=$OUT"
+
+[zod]
+language = "typescript"
+new = true
+url = "https://github.com/colinhacks/zod"
+setup = "pnpm install --silent --frozen-lockfile || pnpm install --silent --no-frozen-lockfile"
+test = "npx vitest run --reporter=junit --outputFile=$OUT"
+
+[chrono]
+language = "rust"
+new = true
+url = "https://github.com/chronotope/chrono"
+test = "cargo test --no-fail-fast"
+build = "cargo check --all-targets"
+
+[commons-cli]
+language = "java"
+new = true
+url = "https://github.com/apache/commons-cli"
+test = "mvn -B -q test -Dmaven.test.failure.ignore -Drat.skip"
+build = "mvn -B -q test-compile -Drat.skip"
+
+[serilog]
+language = "csharp"
+new = true
+url = "https://github.com/serilog/serilog"
+setup = "if [ -e global.json ]; then git update-index --skip-worktree global.json; rm global.json; fi; dotnet restore"
+test = "dotnet test -p:EnableSourceControlManagerQueries=false --logger 'trx;LogFileName=$OUT'"
+build = "dotnet build -p:EnableSourceControlManagerQueries=false"
+
+[phpdoc-parser]
+language = "php"
+new = true
+url = "https://github.com/phpstan/phpdoc-parser"
+setup = "composer update --quiet --no-interaction"
+test = "vendor/bin/phpunit --no-coverage --log-junit $OUT"
+
+[liquid]
+language = "ruby"
+new = true
+url = "https://github.com/Shopify/liquid"
+setup = "bundle config set --local path ~/.cache/zavorra-bench/gems && bundle install --quiet"
+test = "bundle exec ruby -Ilib -Itest -e 'Dir[%q(./test/{integration,unit}/**/*_test.rb)].sort.each { |f| require f }' -- -v"
