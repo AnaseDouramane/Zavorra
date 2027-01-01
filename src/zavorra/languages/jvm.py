@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
-from zavorra.languages.code import CodePieces
+from tree_sitter import Node
+
+from zavorra.changes import git
+from zavorra.errors import ZavorraError
+from zavorra.languages.code import CodePieces, walk
 from zavorra.languages.grammar import JAVA
+from zavorra.languages.grammar import words_of as _set
 from zavorra.languages.toolchain import (
     Case,
     Check,
@@ -18,11 +25,20 @@ from zavorra.languages.toolchain import (
     highest,
     insert,
     junit,
+    lenient,
     matches,
-    nearest,
 )  # fmt: skip
 
 _ERRORS = r"^(?:\[ERROR\]\s+)?(\S+?\.java):\[?\d+(?:,\d+\])?:? (.*)$"
+_METHODS = _set("method_declaration constructor_declaration compact_constructor_declaration")
+_FIELDS = _set("field_declaration constant_declaration")
+_TYPES = _set("class_declaration enum_declaration interface_declaration record_declaration")
+_UNSEEN = _set("import_declaration line_comment block_comment static_initializer")
+_STRICT = [  # what makes an error of a warning
+    (r"(<(failOnWarnings?)>\s*)true", r"\1false"),
+    (r"<(arg|compilerArg)>\s*-Werror\s*</\1>", ""),
+    (r"""(['"])-Werror\1""", r"\1-Xlint:none\1"),
+]
 _QUIET = [  # tools that look at the style, or that only slow the tests down
     "-Dcheckstyle.skip", "-Dspotbugs.skip", "-Dpmd.skip", "-Dcpd.skip", "-Drat.skip",
     "-Djacoco.skip", "-Dlicense.skip", "-Dspotless.check.skip", "-Dspotless.apply.skip",
@@ -88,6 +104,10 @@ public final class P {{
 """
 
 
+# Despite its name, with it only the files that have changed are compiled, and not the module.
+_MAVEN = [*_QUIET, "-Dmaven.compiler.useIncrementalCompilation=false"]
+
+
 @dataclass(eq=False)
 class JavaTool(Toolchain):
     total: int = 0  # probes
@@ -105,12 +125,13 @@ class JavaTool(Toolchain):
         for path in sorted(here.glob(self.reports)):
             module = path.relative_to(here).parents[above].as_posix()
             for case, status, seconds in junit([path]):
-                name = (case.get("classname") or path.stem.removeprefix("TEST-")).split("$")[0]
-                name = name.strip()
+                listed = (case.get("classname") or "").strip()
+                # The report has the name of what ran, which can be a suite of other classes.
+                name = path.stem.removeprefix("TEST-").split("$")[0]
                 if not re.fullmatch(r"[\w.]+", name):  # JUnit 5 can show another name
-                    name = path.stem.removeprefix("TEST-").split("$")[0]
+                    name = listed.split("$")[0]
                 self.modules.setdefault(name, module)
-                nested = (case.get("classname") or "").partition("$")[2]
+                nested = listed.removeprefix(name).lstrip("$")
                 test = f"{nested}.{case.get('name')}" if nested else str(case.get("name"))
                 cases.append(Case(name, test, status, seconds))
         return cases
@@ -130,7 +151,8 @@ class JavaTool(Toolchain):
             root, name = _source_root(parts), _package(parts, self.directory)
             assert root is not None
             found[root / name / "P.java"] = _HELPER.format(package=name, total=self.total)
-        return found
+        names = ("pom.xml", "build.gradle", "build.gradle.kts")
+        return found | lenient(list(found), self.root, names, _STRICT)
 
 
 @dataclass(eq=False)
@@ -139,20 +161,39 @@ class Maven(JavaTool):
     program: str = "mvn"
     many: bool = False  # more than one module
     offline: bool = False  # everything was downloaded before
+    shapes: dict[Path, Shape | None] = field(default_factory=dict)  # of the files in the copies
 
-    def clean(self, place: Path, written: Iterable[Path]) -> None:
-        """A class that is gone from the code would still be there, compiled."""
+    def clean(self, place: Path, written: Iterable[Path], whole: bool) -> None:
+        """Only the files that are newer than their classes are compiled (see `_MAVEN`).
+
+        So those that have the name of something that has changed have to look newer. This does not
+        find all that can go wrong in other files, and the last run compiles everything.
+        """
+        whole = whole or place not in self.shapes
+        self.shapes[place] = None
+        names: set[str] = set()
         for path in written:
-            module = nearest(path, self.root, "pom.xml")
-            if module is not None and path.suffix == ".java":
-                target = place / module.relative_to(self.root) / "target"
+            here = place / path.relative_to(self.root)
+            before, now = self.shapes.get(here) or shape(path), shape(here)
+            self.shapes[here] = now
+            whole = whole or before.rest != now.rest
+            names.update(name for some, _ in before.members ^ now.members for name in some)
+        if names and not whole:
+            words = [argument for name in sorted(names) for argument in ("-e", name)]
+            with contextlib.suppress(ZavorraError):  # none has them
+                found = git(self.root, "grep", "-zlwF", "--untracked", *words, "--", "*.java")
+                for name in found.split("\0")[:-1]:
+                    with contextlib.suppress(OSError):
+                        os.utime(place / name)
+        if whole:
+            for pom in self.where(place).rglob("pom.xml"):
                 for name in ("classes", "test-classes", "maven-status"):
-                    shutil.rmtree(target / name, ignore_errors=True)
+                    shutil.rmtree(pom.parent / "target" / name, ignore_errors=True)
 
     def commands(
         self, place: Path, report: Path, units: Sequence[str] | None, stop: bool, workers: int
     ) -> list[list[str]]:
-        command = [self.program, "-B", "-ntp", *(["-o"] if self.offline else []), *_QUIET]
+        command = [self.program, "-B", "-ntp", *(["-o"] if self.offline else []), *_MAVEN]
         if units is not None:
             modules = sorted({self.modules.get(unit, ".") for unit in units})
             if self.many and modules != ["."]:
@@ -202,6 +243,50 @@ class Gradle(JavaTool):
         return [[*command, *self.args, *tasks]]
 
 
+class Shape(NamedTuple):
+    """What other files can see of one."""
+
+    members: frozenset[tuple[frozenset[str], str]]  # their names, and all but their bodies
+    rest: str  # the types, mostly
+
+
+def shape(path: Path) -> Shape:
+    try:
+        source = path.read_bytes()
+    except OSError:
+        return Shape(frozenset(), "")
+    if path.suffix != ".java":
+        return Shape(frozenset(), source.decode(errors="replace"))
+    root = JAVA.parse(source.decode(errors="replace"), ".java")
+    members = set()
+    left, end = [], 0
+    for node in walk(root):
+        if node.start_byte < end:
+            continue
+        said = {word for c in node.children if c.type == "modifiers" for word in _said(c).split()}
+        body = node.child_by_field_name("body")
+        if node.type in _METHODS | _FIELDS and not (body is None and node.type in _METHODS):
+            if "private" not in said:
+                last = body.start_byte if body is not None else node.end_byte
+                text = source[node.start_byte : last].decode(errors="replace")
+                members.add((frozenset(_names(node)), " ".join(text.split())))
+        elif node.type not in _UNSEEN and not (node.type in _TYPES and "private" in said):
+            continue
+        left.append(source[end : node.start_byte])
+        end = node.end_byte
+    text = b" ".join([*left, source[end:]]).decode(errors="replace")
+    return Shape(frozenset(members), " ".join(text.split()))
+
+
+def _names(node: Node) -> list[str]:
+    named = node.children_by_field_name("declarator") or [node]
+    return [_said(each.child_by_field_name("name")) for each in named]
+
+
+def _said(node: Node | None) -> str:
+    return (node.text or b"").decode(errors="replace") if node is not None else ""
+
+
 def _source_root(parts: CodePieces) -> Path | None:
     """The folder that the packages of a file begin in."""
     found = re.search(r"^\s*package\s+([\w.]+)\s*;", parts.file.source, re.MULTILINE)
@@ -238,8 +323,9 @@ def _maven(root: Path, folder: Path, args: list[str]) -> Maven:
     wrapper = "mvnw.cmd" if os.name == "nt" else "./mvnw"
     program = "mvn" if shutil.which("mvn") or not (folder / wrapper).exists() else wrapper
     many = matches(r"<modules>", folder / "pom.xml")
-    command = (program, "-B", "-ntp", "-q", *_QUIET, *args, "test-compile")
-    check = Check("mvn test-compile", command, True, _ERRORS, implied=not many)
+    command = (program, "-B", "-ntp", "-q", *_MAVEN, *args, "-fae", "test-compile")
+    # The tests compile their module and what it needs: this is for the modules that need it.
+    check = Check("mvn test-compile", command, not many, _ERRORS, implied=not many)
     return Maven(
         root, folder, args, name="mvn test", program=program, many=many, checks=[[check]],
     )  # fmt: skip

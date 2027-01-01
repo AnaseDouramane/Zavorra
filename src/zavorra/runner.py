@@ -441,7 +441,7 @@ class Runner:
 
     def failing(
         self, sources: Mapping[Path, str], tests: frozenset[str], stop: bool = False,
-        inside: bool = False, seed: str = SEED,
+        inside: bool = False, seed: str = SEED, whole: bool = False,
     ) -> frozenset[str]:  # fmt: skip
         """The tests that do not pass.
 

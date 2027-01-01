@@ -8,12 +8,15 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from textwrap import dedent
+from types import SimpleNamespace
 
 import pytest
 
 from zavorra.changes import read_change
 from zavorra.judge import judges
+from zavorra.languages import toolchain
 from zavorra.languages.grammar import language_of
+from zavorra.languages.suite import _told
 from zavorra.runner import Baseline
 from zavorra.search import Search
 
@@ -30,7 +33,7 @@ class MadeUp:
         self.blind: list[str] = []
         self.also: set[str] = set()
 
-    def failing(self, sources, tests, stop=False, *, seed=""):
+    def failing(self, sources, tests, stop=False, *, seed="", whole=False):
         self.runs += 1
         return frozenset() if self.check({**self.files, **sources}) else tests
 
@@ -743,3 +746,104 @@ def test_no_blank_line_is_left_over(project):
     assert parts.render(gone) == (
         "package a\n\nfunc f(x int) int {\n\tx--\n\n\treturn x\n}\n\n\nfunc h() {}\n"
     )
+
+
+def test_an_error_is_the_same_in_each_copy(tmp_path):
+    check = toolchain.Check("build", ("build",), errors=r"^(\S+):\d+: (.*)$")
+    first, second = (SimpleNamespace(path=tmp_path / name) for name in ("copy1", "copy2"))
+    known = _told(check, f"{first.path}/a.java:3: no such name\n", first)
+    assert known == _told(check, f"{second.path}/a.java:5: no such name\n", second)
+    assert sum(known.values()) == 1
+
+
+# Code for another system, or with an option that is off: no run sees all of it.
+ELSEWHERE = {
+    "a.rs": """
+        fn f(x: E) -> u8 {
+            let spare = 1;
+            if cfg!(windows) {
+                stay();
+            }
+            match x {
+                #[cfg(feature = "b")]
+                E::B => stay(),
+                _ => 2,
+            }
+        }
+
+        #[inline]
+        #[cfg(unix)]
+        fn stay() {}
+    """,
+    "a.go": """
+        package a
+
+        func f() {
+        \tspare := 1
+        \tif runtime.GOOS == "windows" {
+        \t\tstay()
+        \t}
+        }
+    """,
+    "a.js": """
+        export function f() {
+          const spare = 1;
+          if (process.platform === 'win32') {
+            stay();
+          }
+        }
+    """,
+    "a.cs": """
+        class A
+        {
+            void F()
+            {
+                int spare = 1;
+        #if NET8_0
+                stay();
+        #else
+                stay(1);
+        #endif
+            }
+        }
+    """,
+    "a.h": """
+        #ifndef A_H
+        #define A_H
+
+        static int spare;
+
+        #ifdef _WIN32
+        int stay(void);
+        #endif
+
+        #endif
+    """,
+    "a.php": """
+        <?php
+
+        function f()
+        {
+            $spare = 1;
+            if (PHP_VERSION_ID < 80100) {
+                stay();
+            }
+        }
+    """,
+    "a.rb": """
+        def f
+          spare = 1
+          stay if RUBY_VERSION < '3'
+        end
+    """,
+}
+
+
+@pytest.mark.parametrize("name", ELSEWHERE)
+def test_code_for_another_system_stays(project, name):
+    project.commit()
+    project.write(name, ELSEWHERE[name])
+    before = project.read(name)
+    left = shrink(project)[name]
+    assert left.count("stay") == before.count("stay")
+    assert "spare" not in left

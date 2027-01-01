@@ -34,7 +34,7 @@ class Tests(Protocol):
 
     def failing(
         self, sources: dict[Path, str], tests: frozenset[str], stop: bool = False, *,
-        seed: str = SEED,
+        seed: str = SEED, whole: bool = False,
     ) -> frozenset[str]: ...  # fmt: skip
 
     def unsteady(
@@ -389,10 +389,10 @@ class Search:
         if sources is None:
             return self.tests, frozenset()
         if once:
-            return self.runner.failing(sources, self.tests), frozenset()
+            return self.runner.failing(sources, self.tests, whole=True), frozenset()
         reaching = self._tests_for(self.accepted)  # the others have nothing to do with sets
         first, second = self._pool.map(
-            lambda run: self.runner.failing(sources, run[0], seed=run[1]) if run[0] else run[0],
+            lambda run: run[0] and self.runner.failing(sources, run[0], seed=run[1], whole=True),
             ((self.tests, SEED), (reaching, OTHER_SEED)),
         )
         return first, second

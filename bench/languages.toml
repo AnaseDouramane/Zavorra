@@ -85,14 +85,14 @@ build = "mvn -B -q test-compile -Drat.skip"
 [FluentValidation]
 language = "csharp"
 url = "https://github.com/FluentValidation/FluentValidation"
-setup = "dotnet restore"
+setup = "if [ -e global.json ]; then git update-index --skip-worktree global.json; rm global.json; fi; dotnet restore"
 test = "dotnet test --logger 'trx;LogFileName=$OUT'"
 build = "dotnet build"
 
 [Humanizer]
 language = "csharp"
 url = "https://github.com/Humanizr/Humanizer"
-setup = "dotnet restore"
+setup = "if [ -e global.json ]; then git update-index --skip-worktree global.json; rm global.json; fi; dotnet restore"
 test = "dotnet test --logger 'trx;LogFileName=$OUT'"
 build = "dotnet build"
 

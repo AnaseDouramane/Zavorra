@@ -80,8 +80,11 @@ class Toolchain:
     def before(self, place: Path) -> None:
         """Take away what an earlier run has left, such as its reports."""
 
-    def clean(self, place: Path, written: Iterable[Path]) -> None:
-        """Take away what was built from an earlier version of these files."""
+    def clean(self, place: Path, written: Iterable[Path], whole: bool) -> None:
+        """Take away what was built from an earlier version of these files.
+
+        With `whole`, so that everything is built again, whatever they have in them.
+        """
 
     def commands(
         self, place: Path, report: Path, units: Sequence[str] | None, stop: bool, workers: int
@@ -173,6 +176,24 @@ def highest(path: Path, root: Path, *names: str) -> Path | None:
             found = folder
         if folder == root:
             break
+    return found
+
+
+def lenient(
+    paths: Iterable[Path], root: Path, names: Sequence[str], strict: Sequence[tuple[str, str]]
+) -> dict[Path, str]:
+    """The settings above some files, without what makes an error of a warning.
+
+    Probes are not what a linter likes, and they are there for one run.
+    """
+    folders = {folder for path in paths for folder in path.parents if folder.is_relative_to(root)}
+    found = {}
+    for path in sorted(path for folder in folders for name in names for path in folder.glob(name)):
+        before = text = path.read_text(encoding="utf-8", errors="surrogateescape")
+        for pattern, instead in strict:
+            text = re.sub(pattern, instead, text)
+        if text != before:
+            found[path] = text
     return found
 
 

@@ -148,10 +148,13 @@ class Suite:
 
     def failing(
         self, sources: Mapping[Path, str], tests: frozenset[str], stop: bool = False, *,
-        seed: str = SEED,
+        seed: str = SEED, whole: bool = False,
     ) -> frozenset[str]:  # fmt: skip
-        """The tests that do not pass, or are not there any more. `stop`: at the first one."""
-        outcome = self._run(sources, tests, stop)
+        """The tests that do not pass, or are not there any more. `stop`: at the first one.
+
+        With `whole`, nothing that was built before is used.
+        """
+        outcome = self._run(sources, tests, stop, whole)
         failing = tests - outcome.passed
         self._good[self._key(sources)] |= outcome.passed
         if stop and outcome.ended and outcome.built:
@@ -278,7 +281,8 @@ class Suite:
             if code == 0:
                 break
         else:
-            told = [(c, e) for c, log in zip(choice, logs, strict=True) if (e := _told(c, log))]
+            errors = [_told(c, log, place) for c, log in zip(choice, logs, strict=True)]
+            told = [(c, known) for c, known in zip(choice, errors, strict=True) if known]
             if not told:
                 name = choice[0].name
                 self._say(f"zavorra: not used, since it fails as it is: {name}{_first(logs)}")
@@ -436,8 +440,9 @@ class Suite:
         baseline.loaded = frozenset(loaded)
 
     def _run(
-        self, sources: Mapping[Path, str], tests: frozenset[str], stop: bool = False
-    ) -> Outcome:
+        self, sources: Mapping[Path, str], tests: frozenset[str], stop: bool = False,
+        whole: bool = False,
+    ) -> Outcome:  # fmt: skip
         with self._workspace() as place:
             units: set[tuple[int, str]] | None = None
             checks = [check for check in self.checks if check.name in tests or check.first]
@@ -446,7 +451,7 @@ class Suite:
                 units = {self._where[test] for test in mine}
             for number, tool in enumerate(self.tools):
                 self._ready(place, number, tool)
-            self._write(place, sources)
+            self._write(place, sources, whole)
             outcome = Outcome()
             before = [c for c in checks if self._is_first(c) and not (c.implied and mine)]
             for check in before:
@@ -518,7 +523,7 @@ class Suite:
         code, outcome.log = self._execute([*check.command], tool, place.path, {}, self._timeout)
         fine = code == 0
         if code and known:
-            errors = _told(check, outcome.log)
+            errors = _told(check, outcome.log, place)
             fine = bool(errors) and errors <= known  # none that is new
         (outcome.passed if fine else outcome.failed).add(check.name)
         return fine
@@ -610,12 +615,12 @@ class Suite:
                 tail = "\n".join(log.splitlines()[-15:])
                 raise ZavorraError(f"this failed in a copy of the project: {command}\n{tail}")
 
-    def _write(self, place: Workspace, sources: Mapping[Path, str]) -> None:
+    def _write(self, place: Workspace, sources: Mapping[Path, str], whole: bool = False) -> None:
         written = place.write(
             {self._real(path): source for path, source in sources.items()}, self._originals
         )
         for tool in self.tools:
-            tool.clean(place.path, written)
+            tool.clean(place.path, written, whole)
 
     @contextlib.contextmanager
     def _workspace(self) -> Iterator[Workspace]:
@@ -717,8 +722,10 @@ LEFT_OUT_ALWAYS = frozenset(
 )
 
 
-def _told(check: Check, log: str) -> Counter[str]:
-    """The errors in what a check said, without where they are."""
+def _told(check: Check, log: str, place: Workspace) -> Counter[str]:
+    """The errors in what a check said, without the lines, or the copy, that they are in."""
+    for copy in (os.path.realpath(place.path), str(place.path)):
+        log = log.replace(copy, "")
     found = re.findall(check.errors, log, re.MULTILINE) if check.errors else []
     return Counter(" ".join(each) if isinstance(each, tuple) else each for each in found)
 

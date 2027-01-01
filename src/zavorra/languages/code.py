@@ -37,6 +37,19 @@ _OUTSIDE = re.compile(  # whoever calls these need not be in the project
 _PLACES = {None, "body", "member"}  # the fields of a container that hold statements
 _CLOSURE = 8  # statements that go together, at most
 
+# A question about the system or the version that it runs on: one run sees only one answer.
+_ELSEWHERE = re.compile(
+    r"\bcfg!\(|\bruntime\.(GOOS|GOARCH|Version)\b|\bprocess\.(platform|arch|versions?)\b"
+    r"|\bRuntimeInformation\.|\bOperatingSystem\.Is|\bSystem\.getProperty\(\"(os|java)\."
+    r"|\bPHP_(OS\w*|VERSION\w*)\b|\bRUBY_(PLATFORM|ENGINE|VERSION)\b|\bwin_platform\?"
+    r"|\b(is_?windows|is_?linux|is_?mac(os)?)\b",
+    re.IGNORECASE,
+)
+
+_GUARD = re.compile(r"#ifndef\s+(\w+)\s*\n\s*#\s*define\s+\1\b")  # of a header
+_PREPROCESSED = {"C#", "C", "C++"}
+_RUST_TEST = re.compile(r"#\[(cfg|test|tokio::test|rstest)\b")
+
 
 @dataclass(frozen=True)
 class Probe:
@@ -76,11 +89,13 @@ class CodePieces:
         self.new = self.code & file.added - edited(file, self._is_code, best=True)
         self._new_definitions = self._find_new_definitions()
         self._ignored_lines: set[int] = set()
+        # Lines for another system, or with another option.
+        self._elsewhere = _between_ifs(file.lines) if language.name in _PREPROCESSED else set()
         self._import_lines: dict[int, frozenset[str]] = {}
         self._find_imports(self.root)
         self.judged: set[int] = set(self.new - self._same_as_before(moved))
         self.statements = self._items(self.root, None)
-        self.judged -= self._ignored_lines
+        self.judged -= self._ignored_lines | self._elsewhere
         reached = {n for top in self.statements for piece in top.walk() for n in piece.deleted}
         self.judged &= reached
 
@@ -215,7 +230,7 @@ class CodePieces:
                 if self._is_whole(spec, spec) and _first_line(spec) == _last_line(spec):
                     self._import_lines[_first_line(spec)] = _imported(spec, self.language)
         for lines in self._uses.values():
-            lines -= self._ignored_lines
+            lines -= self._ignored_lines | self._elsewhere
 
     def _find_new_definitions(self) -> set[int]:
         """New functions and types, though git may match some of their lines with old ones."""
@@ -277,12 +292,21 @@ class CodePieces:
         if node.type in self.language.spaces:
             self._ignored_lines.add(start)
             return self._inside(node, scope)
+        if node.type == "preproc_ifdef" and _GUARD.match(self._text(node, node)):
+            return self._items(node, scope)
+        if start in self._elsewhere and end in self._elsewhere:
+            return []
+        if self._is_for_elsewhere(first, node):
+            self._elsewhere.update(range(start, end + 1))
+            return []
         if self._is_ignored(first, node):
             self._ignored_lines.update(range(start, end + 1))
             return []
         if not any(n in self.judged for n in range(start, end + 1)):
             return []
         inside = self._inside(node, scope)
+        if not self._elsewhere.isdisjoint(range(start, end + 1)):
+            return inside  # some of it can matter where these tests do not run
         inner = _unwrapped(node)
         name = _name(inner)
         is_new = inner.id in self._new_definitions or self._is_new(start, end)
@@ -317,7 +341,9 @@ class CodePieces:
             pieces.extend(self._items(node, scope))
             return pieces
         for child in node.named_children:
-            if child.type in self.language.branches:
+            if child.type in self.language.branches and _said(child).startswith("#[cfg"):
+                self._elsewhere.update(range(_first_line(child), _last_line(child) + 1))
+            elif child.type in self.language.branches:
                 pieces.extend(self._region(child, child, scope))
             elif child.type not in self.language.clauses and not self._is_else(node, child):
                 pieces.extend(self._inside(child, scope))
@@ -368,6 +394,8 @@ class CodePieces:
         inside = self._inside(node, scope)
         start, end = _first_line(first), _last_line(node)
         if not self._is_new(start, end) or not self._code_in(start, end) & self.judged:
+            return inside
+        if not self._elsewhere.isdisjoint(range(start, end + 1)):
             return inside
         before = self._bytes[start - 1][: first.start_point[1]].strip()
         after = self._bytes[end - 1].strip()
@@ -485,6 +513,8 @@ class CodePieces:
             for first, item in self._children(node) if wanted else ():
                 if item.type in self.language.imports or item.type in self.language.ignored:
                     continue
+                if item.type.startswith("preproc_"):
+                    continue
                 if item.type == "import_statement" or self._text(item, item)[:5] in _USE:
                     continue
                 own = self._code_in(_first_line(first), _last_line(item)) - self._below(item)
@@ -566,6 +596,16 @@ class CodePieces:
             return self._below(node) or own
         return own
 
+    def _is_for_elsewhere(self, first: Node, node: Node) -> bool:
+        """Whether it is for another system or version, or with an option that can be off."""
+        if any(_said(attribute).startswith("#[cfg") for attribute in _attributes(first, node)):
+            return True
+        if node.type == "expression_statement" and node.named_child_count == 1:
+            node = node.named_children[0]
+        if node.type not in self.language.ifs and not node.type.endswith("_modifier"):
+            return False
+        return _ELSEWHERE.search(_said(node.child_by_field_name("condition"))) is not None
+
     def _is_ignored(self, first: Node, node: Node) -> bool:
         language = self.language
         if node.type in language.ignored or node.type in language.imports:
@@ -574,8 +614,7 @@ class CodePieces:
         if re.match(language.ignored_text, text):
             return True
         if language.name == "Rust":
-            return re.search(r"#\[(cfg|test|tokio::test|rstest)\b", self._text(first, first)) \
-                is not None and first.id != node.id  # fmt: skip
+            return any(_RUST_TEST.match(_said(each)) for each in _attributes(first, node))
         return (
             language.name == "TypeScript"
             and node.type == "public_field_definition"
@@ -701,8 +740,35 @@ def _conditional(text: str, language: Language) -> set[str]:
     return found
 
 
-def _said(node: Node) -> str:
-    return (node.text or b"").decode(errors="replace")
+def _between_ifs(lines: list[str]) -> set[int]:
+    """The lines from each `#if` to its `#endif`, and what only the preprocessor reads."""
+    found: set[int] = set()
+    open_ones: list[tuple[int, bool]] = []
+    for n, line in enumerate(lines, 1):
+        match = re.match(r"\s*#\s*(\w+)", line)
+        if match is None:
+            continue
+        found.add(n)
+        if match[1].startswith("if"):
+            is_guard = _GUARD.match("\n".join(lines[n - 1 : n + 4]).lstrip()) is not None
+            open_ones.append((n, is_guard))
+        elif match[1] == "endif" and open_ones:
+            start, is_guard = open_ones.pop()
+            if not is_guard:
+                found.update(range(start, n + 1))
+    return found
+
+
+def _said(node: Node | None) -> str:
+    return (node.text or b"").decode(errors="replace") if node is not None else ""
+
+
+def _attributes(first: Node, node: Node) -> Iterator[Node]:
+    """Those above a node, from the first."""
+    each: Node | None = first
+    while each is not None and each.id != node.id:
+        yield each
+        each = each.next_named_sibling
 
 
 def moved_code(before: dict[str, str], after: dict[str, str], language: Language) -> set[str]:

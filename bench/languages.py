@@ -16,8 +16,11 @@ import subprocess
 import sys
 import time
 import tomllib
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from statistics import median
+from typing import Any
 from xml.etree import ElementTree
 
 from run import HERE, LARGEST, RESULTS, SINCE, SMALLEST, WORK, run
@@ -95,7 +98,7 @@ def passing(tree: Path, spec: dict[str, str]) -> set[str]:
                 event = json.loads(line)
                 found.add(f"{event.get('Package')} {event.get('Test', '')}")
             elif match := re.match(r"test (.*) \.\.\. ok$|(.*) = \d+\.\d+ s = \.$", line):
-                found.add(match[1] or match[2])
+                found.add(re.sub(r" \(line \d+\)", "", match[1] or match[2]))
     if code == 0:
         found.add("(everything)")
     place = str(tree)
@@ -188,12 +191,72 @@ def sample(name: str, spec: dict[str, str], n: int) -> None:
         print(name, sha[:10], str(told)[-400:], flush=True)
 
 
+LABELS = {"csharp": "C#", "php": "PHP", "javascript": "JavaScript", "typescript": "TypeScript"}
+
+
+def report(projects: dict[str, dict[str, str]]) -> str:
+    """`results/LANGUAGES.md`, from the raw results."""
+    records = [
+        record
+        for name in projects
+        if (path := RESULTS / "languages" / f"{name}.jsonl").exists()
+        for line in path.read_text().splitlines()
+        if not (record := json.loads(line)).get("skipped", "").endswith(" lines")
+    ]
+    done = [record for record in records if "skipped" not in record]
+
+    def row(name: str, some: list[dict[str, Any]]) -> str:
+        judged, gone = (sum(r[key] for r in some) for key in ("judged_lines", "unneeded_lines"))
+        seconds = [r["seconds"] for r in some]
+        return (
+            f"| {name} | {len({r['project'] for r in some})} | {len(some)} "
+            f"| {sum(bool(r['broken']) for r in some)} | {judged} | {gone} "
+            f"({100 * gone / judged:.0f}%) | {median(seconds):.0f} s | {max(seconds):.0f} s |"
+        )
+
+    out = [
+        "# Results in other languages",
+        "",
+        "Written by `bench/languages.py --report` from the `.jsonl` files in `languages/`.",
+        "",
+        "| | Projects | Commits | Broken | Lines judged | Can go | Median time | Longest |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for language in dict.fromkeys(spec["language"] for spec in projects.values()):
+        some = [record for record in done if record["language"] == language]
+        if some:
+            out.append(row(LABELS.get(language, language.capitalize()), some))
+    out += [row("**All**", done), ""]
+    left_out = Counter(
+        r["skipped"].split(":")[0].split("\n")[0][:60] for r in records if r not in done
+    )
+    if left_out:
+        told = ", ".join(f"{reason} ({times})" for reason, times in left_out.most_common())
+        out += [f"Commits left out: {told}.", ""]
+    out += [
+        "| Project | Commit | Judged | Can go | Tests | Seconds | Complete |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    out += [
+        f"| {r['project']} | [{r['commit'][:10]}]({projects[r['project']]['url']}/commit/"
+        f"{r['commit']}) | {r['judged_lines']} | {r['unneeded_lines']} | {r['tests']} "
+        f"| {r['seconds']:.0f} | {'yes' if r['complete'] else 'no'} |"
+        for r in done
+    ]
+    return "\n".join(out) + "\n"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("projects", nargs="*")
     parser.add_argument("--per-project", type=int, default=5)
     parser.add_argument("--parallel", type=int, default=2)
+    parser.add_argument("--report", action="store_true", help="write results/LANGUAGES.md")
     options = parser.parse_args()
+    if options.report:
+        projects = tomllib.loads((HERE / "languages.toml").read_text())
+        (RESULTS / "LANGUAGES.md").write_text(report(projects))
+        return
     (WORK / "trees").mkdir(exist_ok=True, parents=True)
     (RESULTS / "languages").mkdir(exist_ok=True, parents=True)
     projects = tomllib.loads((HERE / "languages.toml").read_text())
