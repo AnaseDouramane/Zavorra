@@ -74,7 +74,7 @@ def passing(tree: Path, spec: dict[str, str]) -> set[str]:
     reports = [out] if out.exists() else sorted(tree.glob("**/target/surefire-reports/*.xml"))
     found: set[str] = set()
     for report in reports:
-        text = report.read_text(encoding="utf-8", errors="replace")
+        text = report.read_text(encoding="utf-8-sig", errors="replace")
         if text.lstrip().startswith("<"):
             root = ElementTree.fromstring(text)
             for case in root.iter("testcase"):

@@ -76,6 +76,8 @@ class Suite:
         self._baseline: Baseline | None = None
         self._where: dict[str, tuple[int, str]] = {}
         self._bad: set[str] = set()  # tests that fail as it is, now and then at least
+        self._stable: set[str] = set()  # the tests that have the same name each time
+        self._renamed: dict[tuple[int, str], tuple[str, int, int]] = {}
         self._good: dict[tuple[tuple[str, str], ...], set[str]] = defaultdict(set)
         self._blamed: set[str] = set()
         self._recent: list[str] = []  # the tests that failed, the last one first
@@ -112,6 +114,8 @@ class Suite:
             raise ZavorraError(
                 f"no test passes on the change as it is, so none can judge it\n{tail}"
             )
+        if again is None and look and any(tool.knows_tests for tool in self.tools):
+            again = self._tests_again()
         if again is not None:
             self._compare(outcome, again)
         self._where = outcome.units
@@ -260,6 +264,18 @@ class Suite:
             outcome.units[check.name] = (number, "")
         return outcome, seconds
 
+    def _tests_again(self) -> Outcome | None:
+        """All the tests once more."""
+        with self._workspace() as place:
+            for number, tool in enumerate(self.tools):
+                self._ready(place, number, tool)
+            self._write(place, {})
+            for check in (check for check in self.checks if check.builds):
+                tool = self.tools[self._where[check.name][0]]
+                self._execute([*check.command], tool, place.path, {}, None)
+            outcome = self._tests(place, None, False, {})
+        return outcome if outcome.ended else None
+
     def _selects(self, place: Workspace, number: int, outcome: Outcome) -> bool:
         """Whether the tests of a few units are all there when only those units run."""
         units: dict[tuple[int, str], set[str]] = defaultdict(set)
@@ -271,7 +287,11 @@ class Suite:
         names = sorted(units)
         some = set(names[:: -(-len(names) // SAMPLE)])
         again = self._tests(place, some, False, {})
-        return all(units[unit] <= again.passed | again.failed for unit in some)
+        found = Counter(unit for test, unit in again.units.items() if test not in again.skipped)
+        return all(
+            units[unit] <= again.passed | again.failed or len(units[unit]) <= found[unit]
+            for unit in some
+        )
 
     def _choose(self, place: Workspace, number: int, choice: list[Check]) -> None:
         """The first of these checks that goes well, or else one that tells its errors."""
@@ -375,17 +395,38 @@ class Suite:
         return outcome, [(*probes[n], number, unit) for n, number, unit in found]
 
     def _compare(self, outcome: Outcome, again: Outcome) -> None:
-        """Tests with another name each time cannot tell anything."""
+        """Tests with another name each time count together: as many have to pass."""
         names: dict[tuple[int, str], set[str]] = defaultdict(set)
         for test, unit in again.units.items():
             names[unit].add(test)
-        renamed = {
-            test
-            for test in outcome.passed
-            if test not in again.units and names[outcome.units[test]] - outcome.units.keys()
-        }
-        outcome.passed -= renamed
-        self._bad |= renamed
+        renamed: dict[tuple[int, str], set[str]] = defaultdict(set)
+        for test, unit in outcome.units.items():
+            if test not in again.units and names[unit] - outcome.units.keys():
+                renamed[unit].add(test)
+        for unit, tests in renamed.items():
+            for test in tests:
+                del outcome.units[test]
+            if passed := tests & outcome.passed:
+                start = f"{unit[1]} > " if unit[1] else ""
+                name = f"{start}{len(passed)} tests with another name each time"
+                self._renamed[unit] = (name, len(passed), len(tests & outcome.failed))
+            outcome.passed -= tests
+            outcome.failed -= tests
+        self._stable = set(outcome.units)
+        for unit, (name, _, _) in self._renamed.items():
+            outcome.passed.add(name)
+            outcome.units[name] = unit
+
+    def _count(self, outcome: Outcome) -> None:
+        """How the tests with another name each time went."""
+        for unit, (name, passed, failed) in self._renamed.items():
+            new = {t for t, where in outcome.units.items() if where == unit} - self._stable
+            if new:
+                fine = len(new & outcome.passed) >= passed and len(new & outcome.failed) <= failed
+                (outcome.passed if fine else outcome.failed).add(name)
+        for unit, (name, _, _) in self._renamed.items():
+            if name in outcome.passed | outcome.failed:
+                outcome.units[name] = unit
 
     def _note(
         self,
@@ -480,10 +521,12 @@ class Suite:
                 likely = self._likely(mine) if stop and units is not None else frozenset()
                 if likely:
                     ran = self._tests(place, {self._where[t] for t in likely}, stop_here, {})
+                    self._count(ran)
                     if likely - ran.passed:
                         ran.failed |= outcome.failed
                         return ran
                 ran = self._tests(place, units, stop_here, {})
+                self._count(ran)
                 ran.passed |= outcome.passed
                 ran.failed |= outcome.failed
                 outcome = ran
@@ -561,6 +604,7 @@ class Suite:
                 self._write(place, {})
                 same = {unit for unit in units if unit[0] == number}
                 before = self._tests(place, same, False, {})
+                self._count(before)
                 self._ends_well[number] = before.clean.get(number, False)
             if self._ends_well.get(number, True):
                 outcome.failed |= mine & outcome.passed
@@ -606,7 +650,10 @@ class Suite:
         return outcome
 
     def _add(self, outcome: Outcome, case: Case, number: int, place: Path, twice: set[str]) -> None:
-        test = case.id.replace(f"{place}/", "").replace(str(place), ".")
+        test = case.id
+        for here in (str(place), os.path.realpath(place), place.as_posix()):
+            test = test.replace(f"{here}{os.sep}", "").replace(here, ".")
+            test = test.replace(here.lstrip("/"), ".")  # as some write it
         kind = {"passed": outcome.passed, "failed": outcome.failed}.get(
             case.status, outcome.skipped
         )

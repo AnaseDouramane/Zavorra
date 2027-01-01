@@ -60,7 +60,7 @@ TEST_JS = """
     import { Cart, total } from '../src/cart.js';
 
     test('adds', () => assert.strictEqual(total([1, 2]), 3));
-    test('takes a discount', () => assert.strictEqual(total([1, 2], 1), 2));
+    test(`takes a discount, ${Math.random()}`, () => assert.strictEqual(total([1, 2], 1), 2));
     test('has prices', () => assert.strictEqual(new Cart().add(3).prices.length, 1));
     test('refuses', () => assert.throws(() => new Cart().add(-3)));
 """
@@ -441,10 +441,16 @@ SAMPLES = {
                         $this->assertSame(3, (new Cart())->total([1, 2]));
                     }
 
-                    public function testRefuses(): void
+                    public static function files(): array
+                    {
+                        return [ltrim(__FILE__, '/') => [-1]];
+                    }
+
+                    /** @dataProvider files */
+                    public function testRefuses(int $price): void
                     {
                         $this->expectException(RuntimeException::class);
-                        (new Cart())->total([-1]);
+                        (new Cart())->total([$price]);
                     }
                 }
             """,
