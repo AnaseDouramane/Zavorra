@@ -83,9 +83,14 @@ def is_test_file(name: str) -> bool:
     return any(part in {"test", "tests", "testing"} for part in path.parts[:-1])
 
 
+_PACKAGES = re.compile(r"(^|/)(node_modules|bower_components|vendor|\.?gems|\.bundle)/")
+
+
 def _in_environment(root: Path, name: str) -> bool:
-    """Whether a file is in a virtual environment that git was not told to ignore."""
-    return any((root / folder / "pyvenv.cfg").exists() for folder in PurePosixPath(name).parents)
+    """Whether a file came with a package, and git was not told to ignore it."""
+    return _PACKAGES.search(name) is not None or any(
+        (root / folder / "pyvenv.cfg").exists() for folder in PurePosixPath(name).parents
+    )
 
 
 def _choose_base(root: Path, base: str | None, patterns: list[str]) -> tuple[str, str]:

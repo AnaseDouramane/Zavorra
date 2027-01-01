@@ -31,7 +31,7 @@ from zavorra.runner import SEED, Baseline
 
 MIN_TIMEOUT = 60.0
 FAST = 5.0  # seconds for all the tests, to run some of them again and again
-MAX_UNITS = 200  # to name one by one
+LIKELY = 5  # tests to run before the others, since they have just failed
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -77,6 +77,7 @@ class Suite:
         self._bad: set[str] = set()  # tests that fail as it is, now and then at least
         self._good: dict[tuple[tuple[str, str], ...], set[str]] = defaultdict(set)
         self._blamed: set[str] = set()
+        self._recent: list[str] = []  # the tests that failed, the last one first
         self._ends_well: dict[int, bool] = {}  # tools whose last word means something
         self._timeout: float | None = None
         self._running: set[subprocess.Popen[bytes]] = set()
@@ -154,7 +155,10 @@ class Suite:
         failing = tests - outcome.passed
         self._good[self._key(sources)] |= outcome.passed
         if stop and outcome.ended and outcome.built:
-            self._blamed.update(sorted(failing & (outcome.failed or failing))[:5])
+            blamed = sorted(failing & (outcome.failed or failing))[:5]
+            self._blamed.update(blamed)
+            if len(blamed) < 5:  # or something has gone wrong in all of them
+                self._recent = [*blamed, *(t for t in self._recent if t not in blamed)][:100]
         return failing
 
     def seen_failing(self, sources: Mapping[Path, str], tests: frozenset[str]) -> frozenset[str]:
@@ -423,6 +427,12 @@ class Suite:
                     together[key] = checks.union(*(tests[unit] for unit in key))
                 if together[key]:
                     baseline.tests[real, line] = together[key]
+            for own, below in parts.heads if parts.file.path in self.traced else ():
+                # That a function is there is seen when the file loads, by any test.
+                found = {test for line in below for test in baseline.tests.get((real, line), ())}
+                for line in own:
+                    if any(unit is None for _, unit in reached.get((real, line), ())):
+                        baseline.tests[real, line] = found
         baseline.loaded = frozenset(loaded)
 
     def _run(
@@ -447,6 +457,12 @@ class Suite:
                     return outcome
             if mine:
                 stop_here = stop and not self._shares(units, tests)
+                likely = self._likely(mine) if stop and units is not None else frozenset()
+                if likely:
+                    ran = self._tests(place, {self._where[t] for t in likely}, stop_here, {})
+                    if likely - ran.passed:
+                        ran.failed |= outcome.failed
+                        return ran
                 ran = self._tests(place, units, stop_here, {})
                 ran.passed |= outcome.passed
                 ran.failed |= outcome.failed
@@ -461,6 +477,18 @@ class Suite:
                 if check.name not in outcome.passed | outcome.failed:
                     self._goes_well(place, check, sources, outcome)
             return outcome
+
+    def _likely(self, tests: frozenset[str]) -> frozenset[str]:
+        """Some that fail more often than not, when all of `tests` take much longer."""
+        base = self._baseline
+        if base is None or not all(tool.selects for tool in self.tools):
+            return frozenset()
+        known = sum(base.times.values())
+        start = max(0.0, base.seconds - known) if known else 0.0
+        each = (base.seconds - start) / max(1, len(base.passed))
+        cost = sum(base.times.get(test, 0.0) for test in tests) if known else each * len(tests)
+        likely = frozenset([test for test in self._recent if test in tests][:LIKELY])
+        return likely if cost > max(0.5, start) and 3 * len(likely) < len(tests) else frozenset()
 
     def _is_first(self, check: Check) -> bool:
         """Whether to run it before the tests: they need it, or it is much faster."""
@@ -529,7 +557,7 @@ class Suite:
             some = None if units is None else sorted(u for n, u in units if n == number)
             if some == []:
                 continue
-            if some and (len(some) > MAX_UNITS or not tool.selects or "" in some):
+            if some and (len(some) > tool.most or not tool.selects or "" in some):
                 some = None
             work = Path(tempfile.mkdtemp(dir=self._temporary))
             workers = os.cpu_count() or 1

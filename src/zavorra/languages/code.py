@@ -516,6 +516,18 @@ class CodePieces:
                 stack.extend(node.named_children)
         return self.code - inside
 
+    @cached_property
+    def heads(self) -> list[tuple[frozenset[int], frozenset[int]]]:
+        """The first lines of each function and class, and those below. The inner ones first."""
+        found = []
+        for node in walk(self.root):
+            if node.type in self.language.functions or _is_definition(node):
+                below = self._below(node)
+                own = self._code_in(_first_line(node), _last_line(node)) - below
+                if own and below:
+                    found.append((own, below))
+        return sorted(found, key=lambda each: len(each[1]))
+
     # Lines
 
     def _effect(self, node: Node) -> frozenset[int]:

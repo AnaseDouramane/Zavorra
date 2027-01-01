@@ -49,6 +49,7 @@ _TEST = re.compile(r"^test (.+?) \.\.\. (ok|FAILED|ignored)\b")
 class Cargo(Toolchain):
     """A unit is a test of a target, `package:test=name path::to::test`, or all doc-tests."""
 
+    most: int = 100_000
     programs: dict[str, str] = field(default_factory=dict)  # a test program -> its unit
 
     def environment(self) -> dict[str, str]:

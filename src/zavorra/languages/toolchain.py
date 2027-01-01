@@ -58,6 +58,7 @@ class Toolchain:
     name: str = "tests"
     skip: frozenset[str] = frozenset()  # folders not worth a copy
     selects: bool = True  # whether it can run only some units
+    most: int = 200  # units to name one by one: with more, everything runs
     knows_tests: bool = True  # and not only whether all of them pass
     seeds: tuple[str, ...] = ()  # what it builds is slow to do again: take it from another copy
 

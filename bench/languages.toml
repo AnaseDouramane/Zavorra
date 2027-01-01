@@ -117,17 +117,17 @@ test = "vendor/bin/phpunit --log-junit $OUT"
 [faraday]
 language = "ruby"
 url = "https://github.com/lostisland/faraday"
-setup = "bundle config set --local path .gems && bundle install --quiet"
+setup = "bundle config set --local path ~/.cache/zavorra-bench/gems && bundle install --quiet"
 test = "bundle exec rspec --format json --out $OUT"
 
 [rack]
 language = "ruby"
 url = "https://github.com/rack/rack"
-setup = "bundle config set --local path .gems && bundle install --quiet"
+setup = "bundle config set --local path ~/.cache/zavorra-bench/gems && bundle install --quiet"
 test = "bundle exec ruby -Ilib -Itest -e 'Dir[%q(./test/spec_*.rb)].sort.each { |f| require f }' -- -v"
 
 [rake]
 language = "ruby"
 url = "https://github.com/ruby/rake"
-setup = "bundle config set --local path .gems && bundle install --quiet"
+setup = "bundle config set --local path ~/.cache/zavorra-bench/gems && bundle install --quiet"
 test = "bundle exec ruby -Ilib -Itest -e 'Dir[%q(./test/test_*.rb)].sort.each { |f| require f }' -- -v"

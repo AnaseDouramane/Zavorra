@@ -15,7 +15,8 @@ if (folder = ENV['ZAVORRA_HITS'])
     last[number] = now
     test = Thread.main[:zv_test]
     if test.nil? && defined?(RSpec) && RSpec.respond_to?(:current_example) && (example = RSpec.current_example)
-      test = File.expand_path(example.metadata[:absolute_file_path] || example.file_path)
+      path, place = example.id.split('[', 2)
+      test = "#{File.expand_path(path)}\t[#{place}"
     end
     if process != Process.pid
       file = File.open(File.join(folder, "rb#{Process.pid}-#{rand(1 << 40)}"), 'a')

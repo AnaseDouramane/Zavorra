@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -10,6 +11,7 @@ from pathlib import Path
 from zavorra.languages.code import CodePieces
 from zavorra.languages.grammar import RUBY
 from zavorra.languages.toolchain import (
+    ANY,
     INJECT,
     Case,
     Toolchain,
@@ -21,18 +23,22 @@ from zavorra.languages.toolchain import (
     relative,
 )  # fmt: skip
 
+MANY = 500  # examples to name one by one
 _MINITEST = ("*_test.rb", "test_*.rb", "*_spec.rb", "spec_*.rb")
 
 
 @dataclass(eq=False)
 class RubyTool(Toolchain):
+    """A unit is a test and its file: `spec/a_spec.rb [1:2]`, `test/a_test.rb ATest#test_b`."""
+
+    most: int = 100_000
     start: list[str] = field(default_factory=list)  # such as `bundle exec`
 
     def environment(self) -> dict[str, str]:
         return {"RUBYOPT": f"$OLD -r{INJECT / 'probe.rb'}"}
 
     def test_files(self, units: Iterable[str]) -> set[Path]:
-        return {self.root / unit for unit in units if unit}
+        return {self.root / unit.split(" ")[0] for unit in units if unit}
 
     def traces(self, parts: CodePieces) -> bool:
         return parts.language is RUBY
@@ -44,7 +50,8 @@ class RubyTool(Toolchain):
         return insert(parts.file.source, texts)
 
     def unit_of(self, place: Path, key: str) -> str | None:
-        return relative(key, place) if key else None
+        file, _, test = key.partition("\t")
+        return f"{relative(file, place)} {test or ANY}" if file else None
 
     def _file(self, name: str, place: Path) -> str:
         path = Path(name)
@@ -56,23 +63,34 @@ class RSpec(RubyTool):
     def commands(
         self, place: Path, report: Path, units: Sequence[str] | None, stop: bool, workers: int
     ) -> list[list[str]]:
-        files = [str(place / unit) for unit in units or ()]
+        files: dict[str, list[str]] = defaultdict(list)
+        for unit in units or ():
+            name, _, test = unit.partition(" ")
+            files[name].append(test.strip("[]"))
+        some = len(units or ()) <= MANY
+        names = [
+            f"{place / name}[{','.join(tests)}]" if some and all(tests) else str(place / name)
+            for name, tests in files.items()
+        ]
         fail = ["--fail-fast"] if stop else ["--no-fail-fast"]
         return [
-            [*self.start, "rspec", "--format=json", f"--out={report}", *fail, *self.args, *files]
+            [*self.start, "rspec", "--format=json", f"--out={report}", *fail, *self.args, *names]
         ]
 
     def read(self, place: Path, report: Path, log: str) -> list[Case]:
         found = read_json(report)
-        return [
-            Case(
-                self._file(each.get("file_path", ""), place),
-                each.get("full_description", ""),
-                {"passed": "passed", "failed": "failed"}.get(each.get("status", ""), "skipped"),
-                number(each.get("run_time")),
-            )
-            for each in found.get("examples", ())
-        ]
+        cases = []
+        for each in found.get("examples", ()):
+            name, _, place_in = each.get("id", "").partition("[")
+            file = self._file(name or each.get("file_path", ""), place)
+            status = {"passed": "passed", "failed": "failed"}.get(each.get("status", ""), "skipped")
+            cases.append(
+                Case(
+                    f"{file} [{place_in}" if place_in else file, each.get("full_description", ""),
+                    status, number(each.get("run_time")), file,
+                )
+            )  # fmt: skip
+        return cases
 
 
 @dataclass(eq=False)
@@ -84,14 +102,21 @@ class Minitest(RubyTool):
         self, place: Path, report: Path, units: Sequence[str] | None, stop: bool, workers: int
     ) -> list[list[str]]:
         here = self.where(place)
-        files = [place / unit for unit in units or ()]
+        files = sorted({place / unit.split(" ")[0] for unit in units or ()})
+        if units is not None:
+            names = [unit.partition(" ")[2] for unit in units]
+            Path(f"{report}.tests").write_text("\n".join(names), encoding="utf-8")
         if units is None:
             files = sorted({path for name in _MINITEST for path in here.glob(f"test/**/{name}")})
-        program = "require ARGV.shift;ARGV.take_while{|f| f != '--'}.each{|f| require f};ARGV.clear"
+        program = (
+            "require ARGV.shift; zv = ARGV.shift(ARGV.index('--')); ARGV.shift(3);"
+            "zv.each { |file| $zv_file = file; require file }"
+        )
         return [
             [
                 *self.start, "ruby", "-Ilib", "-Itest", "-e", program,
-                str(INJECT / "minitest.rb"), *map(str, files), "--", str(report), *self.args,
+                str(INJECT / "minitest.rb"), *map(str, files), "--", str(report),
+                "stop" if stop else "all", *self.args,
             ]
         ]  # fmt: skip
 
@@ -101,8 +126,9 @@ class Minitest(RubyTool):
         except OSError:
             return []
         return [
-            Case(self._file(file, place), name, status, seconds)
-            for file, name, status, seconds in map(json.loads, lines)
+            Case(f"{file} {name}", name, status, seconds, file)
+            for path, name, status, seconds in map(json.loads, lines)
+            for file in [self._file(path, place)]
         ]
 
 

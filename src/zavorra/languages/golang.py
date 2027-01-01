@@ -142,6 +142,7 @@ MANY = 200  # tests to name one by one
 class GoTool(Toolchain):
     """A unit is a test function, `import/path TestName`, or what a whole package says."""
 
+    most: int = 100_000
     total: int = 0  # probes
 
     @cached_property
