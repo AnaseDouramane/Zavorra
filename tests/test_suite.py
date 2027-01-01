@@ -55,7 +55,7 @@ def test_what_takes_all_the_memory_is_stopped(suite, monkeypatch):
 
 
 def test_nothing_stays_in_the_temporary_folder(suite):
-    code = "import os, tempfile; print(tempfile.mkdtemp()); tempfile.mkstemp(); os._exit(0)"
+    code = "import tempfile; tempfile.mkstemp(); print(tempfile.mkdtemp())"
     _, log = execute(suite, code)
     assert log.startswith(str(suite._scratch))
     assert not Path(log.strip()).exists()
