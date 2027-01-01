@@ -308,7 +308,7 @@ class CodePieces:
         pieces: list[Piece] = []
         body = node.child_by_field_name("consequence") or node.child_by_field_name("body")
         if body is not None and not _jumps(body):
-            pieces.extend(self._unwrap("if", node, body, scope))
+            pieces.extend(self._unwrap("if", node, body, body.named_children, scope))
         for clause in node.children_by_field_name("alternative"):
             keyword = clause
             if clause.type not in self.language.clauses:
@@ -324,14 +324,17 @@ class CodePieces:
         final = any(child.type in {"finally_clause", "ensure"} for child in clauses)
         handlers: list[Piece] = []
         for clause in clauses:
-            if len(clauses) > 1:
+            if len(clauses) > 1 or node.type == "body_statement":
                 handlers.extend(self._region(clause, clause, scope))
             else:
                 handlers.extend(self._inside(clause, scope))
         body = node.child_by_field_name("body")
-        if final or body is None or not clauses or node.type == "try_with_resources_statement":
+        inner = body.named_children if body is not None else []
+        if node.type == "begin" and not any(clause.type == "else" for clause in clauses):  # Ruby
+            inner = [child for child in node.named_children if child not in clauses]
+        if final or not inner or not clauses or node.type == "try_with_resources_statement":
             return handlers
-        unwrapped = self._unwrap("try", node, body, scope)
+        unwrapped = self._unwrap("try", node, body or node, inner, scope)
         for piece in unwrapped:
             piece.children = handlers
         return unwrapped or handlers
@@ -357,11 +360,10 @@ class CodePieces:
         return [Piece(self.file, "delete", start, end, deleted, effect, scope, children=inside)]
 
     def _unwrap(
-        self, kind: str, node: Node, body: Node, scope: tuple[int, int] | None
+        self, kind: str, node: Node, body: Node, inner: list[Node], scope: tuple[int, int] | None
     ) -> list[Piece]:
-        """Keep the body of a `try` or an `if` and take away what is around it."""
+        """Keep what is `inner` in a `try` or an `if` and take away what is around it."""
         start, end = _first_line(node), _last_line(node)
-        inner = [child for child in body.children if child.is_named]
         if not inner or not self._is_whole(node, node):
             return []
         first, last = _first_line(inner[0]), _last_line(inner[-1])
