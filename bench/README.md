@@ -48,6 +48,27 @@ it matters is a sign that it should stay (67%, from 51% to 85%, against 36%, fro
 when 20 calls or more showed nothing), also among the lines that no test runs: 86% against 58%.
 Among those that tests do run there are too few such calls to tell.
 
+## Other languages
+
+```bash
+uv run python bench/languages.py            # it continues where it stopped
+uv run python bench/languages.py --report   # writes results/LANGUAGES.md
+```
+
+- **Projects** are in [`languages.toml`](languages.toml): three well known ones for each language
+  (two for JavaScript, four for TypeScript), whose tests need no service and run on Linux.
+- **Commits** since January 2024 that change both source and tests, with 10 to 400 lines that
+  Zavorra can judge. From each project, the first 3 of a random order with a fixed seed that
+  build here, and where no more than one test in five fails as it is. The report says how many
+  were left out, and why.
+- **The check** is the same as above, with the project's own command: the lines are taken out for
+  good, and every test that passed before must pass, and the build too.
+- The numbers are from commit `e4f5049`, with `-j2`, two commits at once on 4 cores, and a limit of
+  12 minutes for each. They are times under load: one commit alone takes less.
+- These projects are also where the support for each language was tried out. What went wrong on
+  their commits was fixed until nothing did, so the 0 says that it holds on code of many kinds,
+  not how it would do on a project that it has never seen.
+
 ## How to read it
 
 - "Not signed" does not mean written by hand. Many people do not say.

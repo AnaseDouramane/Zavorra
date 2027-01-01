@@ -136,6 +136,27 @@ minute and a half.
 [Method](https://github.com/AnaseDouramane/Zavorra/blob/main/bench/README.md) ·
 [Every commit](https://github.com/AnaseDouramane/Zavorra/blob/main/bench/results/REPORT.md)
 
+And 71 commits from 24 projects in the other languages, such as gin, express, hono, serde_json,
+gson, Markdig, Monolog and Rack. **0 of 71** had a test or the build fail once the lines were gone:
+
+| | Commits | Lines that can go | Half take less than |
+| --- | --- | --- | --- |
+| Go | 8 | 49 of 280 (18%) | 90 seconds |
+| JavaScript | 6 | 30 of 124 (24%) | 56 seconds |
+| TypeScript | 12 | 195 of 643 (30%) | 78 seconds |
+| Rust | 9 | 37 of 292 (13%) | 93 seconds |
+| Java | 9 | 29 of 254 (11%) | 7 minutes |
+| C# | 9 | 23 of 345 (7%) | 6 minutes |
+| PHP | 9 | 10 of 162 (6%) | 9 seconds |
+| Ruby | 9 | 16 of 168 (10%) | 39 seconds |
+
+Three quarters of the lines in TypeScript are one commit of
+[marked](https://github.com/markedjs/marked/commit/1ce59ea827272b5d067f1e06d3ee4a1d52b1d9bb): what
+keeps old renderers working came in without a test that runs it. In five commits the limit of 12
+minutes ended the search before it was done. They ran two at a time on 4 cores. Zavorra was also
+tried out and fixed on these 24 projects, so they are no proof for a project it has never seen.
+[Every commit](https://github.com/AnaseDouramane/Zavorra/blob/main/bench/results/LANGUAGES.md)
+
 ## With a coding agent
 
 Agents are good at removing code once something tells them which. In `AGENTS.md`:
