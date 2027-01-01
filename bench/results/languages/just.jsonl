@@ -1,0 +1,21 @@
+{"project": "just", "language": "rust", "commit": "b05a75d1681baf5028cdb33ac96d738539480d7a", "skipped": "many tests fail"}
+{"project": "just", "language": "rust", "commit": "fdf34748e7485201941aafe6c309e794dcbe70f8", "skipped": "many tests fail"}
+{"project": "just", "language": "rust", "commit": "41649805c9d6acaa2f35590feff98b284084baf2", "skipped": "3 lines"}
+{"project": "just", "language": "rust", "commit": "d6c5186c5a2bca98eba6e7401cbd2cb58b77a814", "skipped": "2 lines"}
+{"project": "just", "language": "rust", "commit": "c6612de7601d16cdd4f88d0fd502f4a978518562", "skipped": "many tests fail"}
+{"project": "just", "language": "rust", "commit": "d2b10e04d3b6eb74ffbbb20f21dc44ca61cf8c53", "skipped": "many tests fail"}
+{"project": "just", "language": "rust", "commit": "cf57613da74cdd896e3e2a86bd69445845af11ee", "skipped": "0 lines"}
+{"project": "just", "language": "rust", "commit": "23f1c1ca9f1adfc705672557895c2391fc39782b", "skipped": "0 lines"}
+{"project": "just", "language": "rust", "commit": "362667f5361f225bd55f182a8462b216559bfa34", "seconds": 523.2, "judged_lines": 91, "unneeded_lines": 0, "percent": 0.0, "tests": 1990, "tests_failing": 3, "runs": 15, "findings": [], "not_judged": [], "tests_left_out": [], "tests_not_seen": [], "complete": true, "notes": ["zavorra: 8 skipped and 3 failed: the code only those tests need will be listed"], "diff": "", "broken": []}
+{"project": "just", "language": "rust", "commit": "a6ab720a0df78e99717e64f753c71160bb23695e", "skipped": "2 lines"}
+{"project": "just", "language": "rust", "commit": "b40292b0a73ab15f66667c0333adcc5ae72b4951", "skipped": "1 lines"}
+{"project": "just", "language": "rust", "commit": "94f3231055c9e8f98048888bb915ff035d0d9786", "seconds": 350.0, "judged_lines": 53, "unneeded_lines": 0, "percent": 0.0, "tests": 2198, "tests_failing": 3, "runs": 13, "findings": [], "not_judged": [], "tests_left_out": [], "tests_not_seen": [], "complete": true, "notes": ["zavorra: 16 skipped and 3 failed: the code only those tests need will be listed"], "diff": "", "broken": []}
+{"project": "just", "language": "rust", "commit": "7c5445b220466d6fd254b9d6a39ba5c39c747c18", "skipped": "0 lines"}
+{"project": "just", "language": "rust", "commit": "36852e578769466775d42272825310d87a4bf81b", "skipped": "4 lines"}
+{"project": "just", "language": "rust", "commit": "316b938c20840af8451716643e6380c032cc712e", "skipped": "many tests fail"}
+{"project": "just", "language": "rust", "commit": "2a464156222fbc6edd1e6497f1e303a00060cc3e", "skipped": "4 lines"}
+{"project": "just", "language": "rust", "commit": "08cb467c802e4ac1f68e68cfc04ae7489944ef8c", "skipped": "0 lines"}
+{"project": "just", "language": "rust", "commit": "5a9e0e81a283446321a93be52402337f8ada97ab", "skipped": "1 lines"}
+{"project": "just", "language": "rust", "commit": "c9cef4aef69c720d227cd1033354ce0db6856c17", "skipped": "6 lines"}
+{"project": "just", "language": "rust", "commit": "d7059f8bc8a76bba27cae5e266b9a3a717b0e3d1", "skipped": "many tests fail"}
+{"project": "just", "language": "rust", "commit": "76080cfdc9638b398cfc074294cec4ea9ed7231f", "seconds": 350.9, "judged_lines": 22, "unneeded_lines": 1, "percent": 4.5, "tests": 1951, "tests_failing": 3, "runs": 19, "findings": [{"file": "src/parser.rs", "start": 99, "end": 99, "lines": 1, "code": "if self.list_feature.is_none() {", "kind": "if", "reason": "tests pass without the condition", "effect": "unknown", "detail": "", "test": "", "alone": true, "example": null, "tried": 0}], "not_judged": [], "tests_left_out": [], "tests_not_seen": [], "complete": true, "notes": ["zavorra: 8 skipped and 3 failed: the code only those tests need will be listed"], "diff": "diff --git a/src/parser.rs b/src/parser.rs\nindex 5c6e9b1..4647e7f 100644\n--- a/src/parser.rs\n+++ b/src/parser.rs\n@@ -96,9 +96,7 @@ impl<'run, 'src> Parser<'run, 'src> {\n   }\n \n   fn list_feature(&mut self, list_feature: ListFeature, token: Token<'src>) {\n-    if self.list_feature.is_none() {\n-      self.list_feature = Some((list_feature, token));\n-    }\n+    self.list_feature = Some((list_feature, token));\n   }\n \n   /// Construct an unexpected token error with the token returned by\n", "broken": []}

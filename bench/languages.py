@@ -211,6 +211,18 @@ UNUSABLE = 8  # commits whose tests do not run here, before the next project
 LABELS = {"csharp": "C#", "php": "PHP", "javascript": "JavaScript", "typescript": "TypeScript"}
 
 
+WHY = {  # in what Zavorra said -> in the report
+    "no test runs anything": "no test runs the files",
+    "would fail": "tests that fail now and then",
+    "[ERROR]": "the build fails",
+}
+
+
+def why(skipped: str) -> str:
+    known = [reason for part, reason in WHY.items() if part in skipped]
+    return known[0] if known else skipped.split(":")[0].split("\n")[0][:60]
+
+
 def report(projects: dict[str, dict[str, str]]) -> str:
     """`results/LANGUAGES.md`, from the raw results."""
     records = [
@@ -244,12 +256,10 @@ def report(projects: dict[str, dict[str, str]]) -> str:
         if some:
             out.append(row(LABELS.get(language, language.capitalize()), some))
     out += [row("**All**", done), ""]
-    left_out = Counter(
-        r["skipped"].split(":")[0].split("\n")[0][:60] for r in records if r not in done
-    )
+    left_out = Counter(why(r["skipped"]) for r in records if r not in done)
     if left_out:
         told = ", ".join(f"{reason} ({times})" for reason, times in left_out.most_common())
-        out += [f"Commits left out: {told}.", ""]
+        out += [f"Commits left out, as they are in our environment: {told}.", ""]
     out += [
         "| Project | Commit | Judged | Can go | Tests | Seconds | Complete |",
         "| --- | --- | --- | --- | --- | --- | --- |",

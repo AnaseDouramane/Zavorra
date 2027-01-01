@@ -1,0 +1,11 @@
+{"project": "FluentValidation", "language": "csharp", "commit": "a6199dc9833ff7e2beeef84299257e69e8c930a6", "skipped": "6 lines"}
+{"project": "FluentValidation", "language": "csharp", "commit": "ef4933f197829f8b6689e83ac82159400cd88901", "skipped": "6 lines"}
+{"project": "FluentValidation", "language": "csharp", "commit": "266f9b0f212bd728c7f4285f5f76f6f63a10a5a4", "skipped": "2 lines"}
+{"project": "FluentValidation", "language": "csharp", "commit": "0f02e0aaabbf1812c87d23865c723e952d39c927", "skipped": "0 lines"}
+{"project": "FluentValidation", "language": "csharp", "commit": "a8ca6ac3e7f35da9448a28e0ab84ae914cca4fb1", "skipped": "0 lines"}
+{"project": "FluentValidation", "language": "csharp", "commit": "7a82579cf28a09342ddabfff28e09bd994cd6330", "skipped": "6 lines"}
+{"project": "FluentValidation", "language": "csharp", "commit": "f0d51d2109b04aa35f0119a715ef6ab413765263", "seconds": 154.9, "judged_lines": 20, "unneeded_lines": 0, "percent": 0.0, "tests": 864, "tests_failing": 0, "runs": 14, "findings": [], "not_judged": [], "tests_left_out": [], "tests_not_seen": [], "complete": true, "notes": ["zavorra: 1 skipped: the code only those tests need will be listed"], "diff": "", "broken": []}
+{"project": "FluentValidation", "language": "csharp", "commit": "5c36e71f6b43d02758e4d04c0709cc392594d385", "seconds": 282.4, "judged_lines": 33, "unneeded_lines": 0, "percent": 0.0, "tests": 864, "tests_failing": 0, "runs": 55, "findings": [], "not_judged": [], "tests_left_out": [], "tests_not_seen": [], "complete": true, "notes": ["zavorra: 1 skipped: the code only those tests need will be listed"], "diff": "", "broken": []}
+{"project": "FluentValidation", "language": "csharp", "commit": "3cc76cd041c7e996d8f3e0c2683dedc22e6b8f9b", "skipped": "0 lines"}
+{"project": "FluentValidation", "language": "csharp", "commit": "a0eaeae3721a647c8f253c559271a7708fb97cc2", "skipped": "1 lines"}
+{"project": "FluentValidation", "language": "csharp", "commit": "1726f06f6bd24343b90c5c6d402fe1aee51cbe52", "seconds": 334.9, "judged_lines": 33, "unneeded_lines": 0, "percent": 0.0, "tests": 865, "tests_failing": 0, "runs": 55, "findings": [], "not_judged": [], "tests_left_out": [], "tests_not_seen": [], "complete": true, "notes": ["zavorra: 1 skipped: the code only those tests need will be listed"], "diff": "", "broken": []}
