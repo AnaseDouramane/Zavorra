@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +23,7 @@ from zavorra.languages.toolchain import (
     insert,
     junit,
     matches,
+    nearest,
     number,
     read_json,
     relative,
@@ -65,6 +67,10 @@ class NodeTool(Toolchain):
     options: list[str] = field(default_factory=list)  # that the script of the project gives
     variables: dict[str, str] = field(default_factory=dict)  # and those of the environment
     patterns: list[str] = field(default_factory=list)  # where its tests are
+
+    @property
+    def builds(self) -> bool:
+        return any(check.builds for choice in self.checks for check in choice)
 
     def environment(self) -> dict[str, str]:
         return {
@@ -184,7 +190,12 @@ class NodeTool(Toolchain):
             return parts.file.source
         kind = ":any" if parts.language is TYPESCRIPT else ""
         texts[begin] = _HIT.replace("$", kind) + texts.get(begin, "")
-        return insert(parts.file.source, texts)
+        source = insert(parts.file.source, texts)
+        if self.builds:  # the compiler would complain of them
+            first_line = re.match(r"(#!.*\n)?", source)
+            at = first_line.end() if first_line else 0
+            source = f"{source[:at]}// @ts-nocheck\n{source[at:]}"
+        return source
 
     def tracing(self, hits: Path) -> dict[str, str]:
         preload = json.dumps(str(INJECT / "preload.cjs"))
@@ -219,6 +230,58 @@ def find_tools(root: Path, files: Iterable[Path], args: Sequence[str]) -> list[N
         for tool in tools:
             tool.checks = _type_checks(root, tool)
     return tools
+
+
+def build_first(tools: Iterable[Toolchain]) -> list[str]:
+    """Build each package before its tests, which load what comes out of it. Returns how."""
+    found = []
+    for tool in tools:
+        if isinstance(tool, NodeTool) and not tool.builds and (check := _build(tool)):
+            tool.checks = [[check], *tool.checks]
+            found.append(check.name)
+    return found
+
+
+def _build(tool: NodeTool) -> Check | None:
+    scripts = _scripts(tool.directory)
+    name = next((n for n in ("build", "compile", "pretest") if n in scripts), None)
+    if name is not None:
+        manager = _manager(tool.root, tool.directory)
+        command = (shutil.which(manager) or manager, "run", name)
+        return Check(f"{manager} run {name}", command, first=True, builds=True)
+    # `tsc && node --test dist/`
+    compilers = [part for part in _parts(scripts, "test") if re.match(r"(npx\s+)?tsc\b", part)]
+    if not compilers:
+        return None
+    line = f"PATH={_programs(tool.root, tool.directory)}:$PATH && {compilers[0]}"
+    return Check(compilers[0], ("sh", "-c", line), first=True, builds=True)
+
+
+def _manager(root: Path, folder: Path) -> str:
+    """What installs the packages of this one."""
+    locks = {
+        "pnpm-lock.yaml": "pnpm", "yarn.lock": "yarn", "bun.lock": "bun", "bun.lockb": "bun",
+        "package-lock.json": "npm",
+    }  # fmt: skip
+    where = nearest(folder / "package.json", root, *locks)
+    found = [name for lock, name in locks.items() if where is not None and (where / lock).exists()]
+    return found[0] if found and shutil.which(found[0]) else "npm"
+
+
+def _programs(root: Path, folder: Path) -> str:
+    """Where the programs of the packages are, as in a script."""
+    return shlex.quote(
+        os.pathsep.join(
+            os.path.relpath(parent / "node_modules" / ".bin", folder)
+            for parent in (folder, *folder.parents)
+            if parent.is_relative_to(root)
+        )
+    )
+
+
+def _scripts(folder: Path) -> dict[str, str]:
+    package = read_json(folder / "package.json")
+    return {str(k): str(v) for k, v in dict(package.get("scripts") or {}).items()}
 
 
 def _dependents(root: Path, found: dict[Path, NodeTool], args: list[str]) -> list[NodeTool]:
@@ -262,7 +325,7 @@ def _dependencies(package: dict[str, Any]) -> dict[str, str]:
 
 def _tool(root: Path, folder: Path, args: list[str]) -> NodeTool | None:
     package = read_json(folder / "package.json")
-    scripts = {str(k): str(v) for k, v in dict(package.get("scripts") or {}).items()}
+    scripts = _scripts(folder)
     usual = ("test", "test:unit", "unit", "test:ci", "test:node")
     order: list[str] = [name for name in usual if name in scripts]
     order += [name for name in scripts if name.startswith("test") and name not in order]
@@ -423,12 +486,8 @@ def _type_checks(root: Path, tool: NodeTool) -> list[list[Check]]:
         return []
     there = os.path.relpath(folder, tool.directory)
     entry = os.path.relpath(compiler / "bin" / "tsc", tool.directory)
-    scripts = dict(read_json(folder / "package.json").get("scripts") or {})
-    bins = os.pathsep.join(
-        os.path.relpath(parent / "node_modules" / ".bin", folder)
-        for parent in (folder, *folder.parents)
-        if parent.is_relative_to(root)
-    )
+    scripts = _scripts(folder)
+    bins = _programs(root, folder)
     choices = [
         Check(
             "tsc --noEmit",
@@ -437,11 +496,11 @@ def _type_checks(root: Path, tool: NodeTool) -> list[list[Check]]:
         )
     ]
     for name in _TYPES:
-        script = str(scripts.get(name, ""))
+        script = scripts.get(name, "")
         if re.search(r"(^|\s)(vue-|svelte-)?(tsc|tsgo|check)(\s|$)", script) and not re.search(
             r"--watch|\s-w\b|\bnpm\b|\bpnpm\b|\byarn\b|\bturbo\b", script
         ):
-            full = f"cd {shlex.quote(there)} && PATH={shlex.quote(bins)}:$PATH && {script}"
+            full = f"cd {shlex.quote(there)} && PATH={bins}:$PATH && {script}"
             choices.append(Check(script, ("sh", "-c", full), errors=_ERRORS))
     plain = "node", entry, "--noEmit", "-p", os.path.join(there, "tsconfig.json")
     if matches(r'"references"\s*:', folder / "tsconfig.json"):

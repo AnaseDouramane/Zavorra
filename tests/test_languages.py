@@ -96,6 +96,24 @@ SAMPLES = {
         OLD_JS,
         CART_JS,
     ),
+    "built": Sample(
+        ["node", "npm"],
+        {
+            "package.json": """
+                {"type": "module", "scripts": {"build": "node build.js", "test": "node --test"}}
+            """,
+            "build.js": """
+                import { cpSync } from 'node:fs';
+                cpSync('src', 'dist', { recursive: true });
+            """,
+            ".gitignore": "dist\n",
+            "test/cart.test.js": (TEST_JS % "node:test").replace("../src", "../dist"),
+        },
+        "src/cart.js",
+        OLD_JS,
+        CART_JS,
+        ["node build.js"],
+    ),
     "bun": Sample(
         ["bun"],
         {

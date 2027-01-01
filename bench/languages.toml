@@ -120,19 +120,19 @@ build = "dotnet build -p:EnableSourceControlManagerQueries=false"
 language = "php"
 url = "https://github.com/Seldaek/monolog"
 setup = "composer update --quiet --no-interaction --ignore-platform-reqs"
-test = "vendor/bin/phpunit --log-junit $OUT"
+test = "vendor/bin/phpunit --no-coverage --log-junit $OUT"
 
 [PHP-Parser]
 language = "php"
 url = "https://github.com/nikic/PHP-Parser"
 setup = "composer update --quiet --no-interaction"
-test = "vendor/bin/phpunit --log-junit $OUT"
+test = "vendor/bin/phpunit --no-coverage --log-junit $OUT"
 
 [commonmark]
 language = "php"
 url = "https://github.com/thephpleague/commonmark"
 setup = "composer update --quiet --no-interaction"
-test = "vendor/bin/phpunit --log-junit $OUT"
+test = "vendor/bin/phpunit --no-coverage --log-junit $OUT"
 
 [faraday]
 language = "ruby"

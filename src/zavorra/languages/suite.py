@@ -25,13 +25,14 @@ from pathlib import Path
 
 from zavorra.errors import ZavorraError
 from zavorra.languages.code import CodePieces
+from zavorra.languages.lessons import Lessons
 from zavorra.languages.live import Live
 from zavorra.languages.toolchain import QUIET, Case, Check, Toolchain
 from zavorra.languages.workspace import Workspace, temporary
 from zavorra.runner import SEED, Baseline
 
 MIN_TIMEOUT = 60.0
-MIN_ALONE = 30.0  # the same, for some tests that are there to run
+MIN_ALONE = 15.0  # the same, for some tests that are there to run
 FAST = 5.0  # seconds for all the tests, to run some of them again and again
 LIKELY = 5  # tests to run before the others, since they have just failed
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -84,6 +85,7 @@ class Suite:
         self._blamed: set[str] = set()
         self._recent: list[str] = []  # the tests that failed, the last one first
         self._ends_well: dict[int, bool] = {}  # tools whose last word means something
+        self._lessons = Lessons(self.root, self._originals)
         self._broken = ""  # what a build that fails has said
         self._timeout: float | None = None
         self._patience = math.inf  # the same, for what has no timeout
@@ -169,6 +171,8 @@ class Suite:
 
         With `whole`, nothing that was built before is used.
         """
+        if stop and self._lessons.fails(self._by_path(sources)):
+            return tests
         outcome = self._run(sources, tests, stop, whole)
         failing = tests - outcome.passed
         if whole and failing:
@@ -217,6 +221,10 @@ class Suite:
             self._stopped = True
             for process in self._running:
                 _kill(process)
+
+    @property
+    def stopped(self) -> bool:
+        return self._stopped
 
     def close(self) -> None:
         self.stop()
@@ -505,49 +513,60 @@ class Suite:
         whole: bool = False,
     ) -> Outcome:  # fmt: skip
         with self._workspace() as place:
-            units: set[tuple[int, str]] | None = None
-            checks = [check for check in self.checks if check.name in tests or check.first]
-            mine = tests - {check.name for check in self.checks}
-            if all(test in self._where for test in mine):
-                units = {self._where[test] for test in mine}
-            for number, tool in enumerate(self.tools):
-                self._ready(place, number, tool)
-            self._write(place, sources, whole)
-            quick = self._quick and not whole
-            outcome = Outcome()
-            before = [c for c in checks if self._is_first(c) and not (c.implied and mine)]
-            for check in before:
-                if not (stop or not mine or check.builds):
-                    continue
-                fine = self._goes_well(place, check, sources, outcome, quick)
-                if not fine and (stop or check.builds):
-                    outcome.built = False
-                    return outcome
-            if mine:
-                stop_here = stop and not self._shares(units, tests)
-                likely = self._likely(mine) if stop and units is not None else frozenset()
-                if likely:
-                    some = {self._where[t] for t in likely}
-                    ran = self._tests(place, some, stop_here, {}, quick)
-                    self._count(ran)
-                    if likely - ran.passed:
-                        ran.failed |= outcome.failed
-                        return ran
-                ran = self._tests(place, units, stop_here, {}, quick)
-                self._count(ran)
-                ran.passed |= outcome.passed
-                ran.failed |= outcome.failed
-                outcome = ran
-                if units is not None:
-                    self._doubt(place, sources, units, outcome, quick)
-                if stop and mine - outcome.passed:
-                    return outcome
-            implied = {check.name for check in checks if check.implied} if mine else set()
-            outcome.passed |= implied - outcome.failed
-            for check in checks:
-                if check.name not in outcome.passed | outcome.failed:
-                    self._goes_well(place, check, sources, outcome, quick)
+            outcome = self._run_in(place, sources, tests, stop, whole)
+            if stop and tests - outcome.passed and not any(self._errors.values()):
+                for tool in self.tools:
+                    folder = tool.where(place.path)
+                    self._lessons.learn(self._by_path(sources), outcome.log, place.path, folder)
             return outcome
+
+    def _run_in(
+        self, place: Workspace, sources: Mapping[Path, str], tests: frozenset[str], stop: bool,
+        whole: bool,
+    ) -> Outcome:  # fmt: skip
+        units: set[tuple[int, str]] | None = None
+        checks = [check for check in self.checks if check.name in tests or check.first]
+        mine = tests - {check.name for check in self.checks}
+        if all(test in self._where for test in mine):
+            units = {self._where[test] for test in mine}
+        for number, tool in enumerate(self.tools):
+            self._ready(place, number, tool)
+        self._write(place, sources, whole)
+        quick = self._quick and not whole
+        outcome = Outcome()
+        before = [c for c in checks if self._is_first(c) and not (c.implied and mine)]
+        for check in before:
+            if not (stop or not mine or check.builds):
+                continue
+            fine = self._goes_well(place, check, sources, outcome, quick)
+            if not fine and (stop or check.builds):
+                outcome.built = False
+                return outcome
+        if mine:
+            stop_here = stop and not self._shares(units, tests)
+            likely = self._likely(mine) if stop and units is not None else frozenset()
+            if likely:
+                some = {self._where[t] for t in likely}
+                ran = self._tests(place, some, stop_here, {}, quick)
+                self._count(ran)
+                if likely - ran.passed:
+                    ran.failed |= outcome.failed
+                    return ran
+            ran = self._tests(place, units, stop_here, {}, quick)
+            self._count(ran)
+            ran.passed |= outcome.passed
+            ran.failed |= outcome.failed
+            outcome = ran
+            if units is not None:
+                self._doubt(place, sources, units, outcome, quick)
+            if stop and mine - outcome.passed:
+                return outcome
+        implied = {check.name for check in checks if check.implied} if mine else set()
+        outcome.passed |= implied - outcome.failed
+        for check in checks:
+            if check.name not in outcome.passed | outcome.failed:
+                self._goes_well(place, check, sources, outcome, quick)
+        return outcome
 
     def _likely(self, tests: frozenset[str]) -> frozenset[str]:
         """Some that fail more often than not, when all of `tests` take much longer."""
@@ -589,7 +608,7 @@ class Suite:
 
     def _differ(self, sources: Mapping[Path, str]) -> dict[Path, str]:
         """Those of `sources` that are not as on disk."""
-        real = {self._real(path): source for path, source in sources.items()}
+        real = self._by_path(sources)
         return {path: source for path, source in real.items() if source != self._originals[path]}
 
     def _goes_well(
@@ -657,7 +676,7 @@ class Suite:
                 workers = max(1, workers // self.jobs)
             timeout = self._timeout
             if some is not None and timeout and not tool.compiles:
-                timeout = min(timeout, max(MIN_ALONE, 5 * self._time_of(number, some)))
+                timeout = min(timeout, max(MIN_ALONE, 6 * self._time_of(number, some)))
             clean, logs = True, []
             report = work / "report"
             tool.before(place.path)
@@ -711,9 +730,7 @@ class Suite:
                 raise ZavorraError(f"this failed in a copy of the project: {command}\n{tail}")
 
     def _write(self, place: Workspace, sources: Mapping[Path, str], whole: bool = False) -> None:
-        written = place.write(
-            {self._real(path): source for path, source in sources.items()}, self._originals
-        )
+        written = place.write(self._by_path(sources), self._originals)
         for tool in self.tools:
             tool.clean(place.path, written, whole)
 
@@ -810,6 +827,9 @@ class Suite:
                     for tool in self.tools
                     for command in tool.servers()
                 ]  # fmt: skip
+
+    def _by_path(self, sources: Mapping[Path, str]) -> dict[Path, str]:
+        return {self._real(path): source for path, source in sources.items()}
 
     def _real(self, path: Path) -> Path:
         return path.resolve() if not path.is_relative_to(self.root) else path

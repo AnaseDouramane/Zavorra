@@ -78,6 +78,7 @@ The search, the last run of every test and `--apply` are the same. What is diffe
 - **Other systems.** Code for another system or with a feature that is off (`#if`, `#[cfg]`,
   `//go:build`) is not judged.
 - **JavaScript that is built first.** When the tests load `dist/`, the lines in `src/` change
-  nothing: Zavorra notices that no test looks at the file, and does not judge it.
+  nothing. Zavorra notices that no test runs them, and starts again with `npm run build` before
+  every try, which takes longer. Without such a script it can only name the files.
 - **Generated files**, and minified ones, are not judged, in Python either. Zavorra knows them by
   what they say at the top, or by `linguist-generated` in `.gitattributes`, and names them.

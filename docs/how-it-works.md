@@ -86,6 +86,8 @@ Steps 1 to 8 and 11 are the same for every language. In place of Python's own to
   it has errors before anything is taken out, only new ones count. A try builds no more than it
   needs: with Maven what has changed, in C# the projects with tests, for one version of .NET and
   without analyzers. The last run builds everything again, and if that fails, lines go back.
+  When a build fails because a name is missing, or is not used any more, Zavorra remembers which
+  lines that takes, and does not build the same mistake again.
 - **Names**: where no compiler looks for them (Python, JavaScript, PHP, Ruby), Zavorra does. A
   function that untested code of the project calls stays, and so does a variable that
   something still reads.

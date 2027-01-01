@@ -241,12 +241,22 @@ def _search_all(
 
 def _search(change: Change, judge: Judge, clock: _Clock, share: float, jobs: int) -> Result:
     runner = judge.start()
-    baseline = judge.baseline(change)
+    try:
+        baseline = judge.baseline(change)
+    except ZavorraError as error:
+        if how := judge.build_first():
+            _say(f"zavorra: {str(error).partition('\n')[0]}: once more after {' and '.join(how)}")
+            return _search(change, judge, clock, share, jobs)
+        raise
     files: list[Pieces] = [p for p in judge.files if not holds(p, baseline.test_files)]
     ignored = [parts for parts in files if not holds(parts, baseline.loaded)]
     files = [parts for parts in files if parts not in ignored]
     if not files and not ignored:
         return Result(change.description)
+    if not files and (how := judge.build_first()):
+        what = some(_names(ignored))
+        _say(f"zavorra: no test runs {what} as it is: once more after {' and '.join(how)}")
+        return _search(change, judge, clock, share, jobs)
     if not files:
         raise ZavorraError(
             "the tests import none of the changed files. If the project is installed, "

@@ -52,6 +52,10 @@ class Judge(Protocol):
         """Those of `tests` that do not pass with your files as they are now."""
         ...
 
+    def build_first(self) -> list[str]:
+        """Have the code built before the tests, from now on, and say how. Nothing: no way to."""
+        ...
+
     def close(self) -> None: ...
 
 
@@ -93,6 +97,9 @@ class PythonJudge:
 
     def fails_on_disk(self, tests: frozenset[str]) -> frozenset[str]:
         return self.start().failing({}, tests)
+
+    def build_first(self) -> list[str]:
+        return []
 
     def close(self) -> None:
         if self._runner is not None:
@@ -151,6 +158,17 @@ class CodeJudge:
         files = [parts.file for parts in self.files]
         now = {f.path: f.path.read_bytes().decode(f.encoding, "surrogateescape") for f in files}
         return self.start().failing(now, tests)
+
+    def build_first(self) -> list[str]:
+        if self._suite is None or self._suite.stopped or self.name != "JavaScript":
+            return []
+        from zavorra.languages.javascript import build_first
+
+        tools = self._suite.tools
+        if found := build_first(tools):
+            self.close()
+            self._suite, self._tools = None, lambda: tools
+        return found
 
     def close(self) -> None:
         if self._suite is not None:

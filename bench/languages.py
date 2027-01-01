@@ -23,13 +23,14 @@ from statistics import median
 from typing import Any
 from xml.etree import ElementTree
 
-from run import HERE, LARGEST, RESULTS, SINCE, SMALLEST, WORK, run
+from run import HERE, LARGEST, RESULTS, SMALLEST, WORK, run
 from zavorra.changes import is_test_file, read_change
 from zavorra.judge import judges
 from zavorra.languages.grammar import LANGUAGES
 
 NAMES = {"csharp": "C#"}
 MINUTES = 12
+SINCE = "2024-01-01"
 
 
 def suffixes_of(language: str) -> tuple[str, ...]:
