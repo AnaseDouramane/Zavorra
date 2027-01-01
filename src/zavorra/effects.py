@@ -12,7 +12,7 @@ import ast
 import os
 import re
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -20,7 +20,7 @@ from typing import Any, Protocol
 
 from zavorra.changes import ChangedFile, git
 from zavorra.errors import ZavorraError
-from zavorra.pieces import WORD, Piece
+from zavorra.pieces import WORD, FilePieces, Piece
 from zavorra.search import Group, Search
 
 UNUSED = "unused"  # nothing that stays has its name
@@ -87,7 +87,9 @@ def find_effects(
     return {piece: effects.get(piece) or comparison.guess(piece) for piece in search.accepted}
 
 
-def find_unused(root: Path, pieces: Group) -> dict[Piece, Effect]:
+def find_unused(
+    root: Path, pieces: Group, patterns: Sequence[str] = ("*.py", "*.pyi")
+) -> dict[Piece, Effect]:
     """The definitions whose names stand nowhere else in the project, not even in a comment.
 
     A method that has the name of another counts as used.
@@ -101,9 +103,9 @@ def find_unused(root: Path, pieces: Group) -> dict[Piece, Effect]:
     if not named:
         return {}
     names = sorted(set().union(*named.values()))
-    patterns = [part for name in names for part in ("-e", name)]
+    words = [part for name in names for part in ("-e", name)]
     try:
-        found = git(root, "grep", "-nwFIz", "--untracked", *patterns, "--", "*.py", "*.pyi")
+        found = git(root, "grep", "-nwFIz", "--untracked", *words, "--", *patterns)
     except ZavorraError:
         return {}
     uses: dict[str, set[tuple[str, int]]] = defaultdict(set)
@@ -184,7 +186,9 @@ class _Comparison:
         assert piece.scope is not None
         inside: dict[object, None] = {}
         around: dict[object, None] = {}
-        for node in ast.walk(self.search.files[piece.file].tree):
+        parts = self.search.files[piece.file]
+        assert isinstance(parts, FilePieces)
+        for node in ast.walk(parts.tree):
             if (
                 isinstance(node, ast.Constant)
                 and piece.scope[0] <= node.lineno <= piece.scope[1]

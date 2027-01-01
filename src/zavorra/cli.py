@@ -10,18 +10,17 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import Iterator, Sequence, Set
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from zavorra import __version__, last
 from zavorra.changes import Change, read_change, read_root
-from zavorra.effects import find_effects, find_unused, is_left_behind
+from zavorra.effects import is_left_behind
 from zavorra.errors import ZavorraError
-from zavorra.meaning import moved
-from zavorra.pieces import FilePieces
+from zavorra.judge import PYTHON, Judge, PythonJudge, holds, judges, languages, some
+from zavorra.pieces import Pieces
 from zavorra.report import Result, as_annotations, as_diff, as_json, as_text, summarize
-from zavorra.runner import Runner, find_python
-from zavorra.search import Search
+from zavorra.search import Search, Tests
 
 SLOW = 60.0  # seconds for all the tests
 QUIET = 30.0  # seconds without a word, in a log
@@ -32,7 +31,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="zavorra",
         description="Find the lines you added that no test needs.",
-        epilog="Arguments after -- go to pytest: zavorra -- tests/unit -m 'not slow'",
+        epilog="Arguments after -- go to the test tool: zavorra -- tests/unit -m 'not slow'",
     )
     parser.add_argument(
         "--base",
@@ -72,17 +71,29 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="do not call your functions with arguments that no test gives them",
     )
-    parser.add_argument("--python", help="interpreter to run the tests with")
+    parser.add_argument(
+        "--test",
+        metavar="COMMAND",
+        help="how to run the tests, if not found: any command that fails when one does",
+    )
+    parser.add_argument(
+        "--only",
+        action="append",
+        choices=languages(),
+        metavar="LANGUAGE",
+        help=f"judge no other language ({', '.join(languages())})",
+    )
+    parser.add_argument("--python", help="interpreter to run the Python tests with")
     parser.add_argument("--version", action="version", version=f"zavorra {__version__}")
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    pytest_args: list[str] = []
+    tool_args: list[str] = []
     if "--" in args:
         split = args.index("--")
-        args, pytest_args = args[:split], args[split + 1 :]
+        args, tool_args = args[:split], args[split + 1 :]
     options = _parser().parse_args(args)
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="replace")  # code the terminal has no letters for
@@ -91,9 +102,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if options.undo:
             names = last.undo(read_root(Path.cwd()))
-            _say(f"zavorra: as before: {_some(names)}")
+            _say(f"zavorra: as before: {some(names)}")
             return 0
-        result = _judge(options, pytest_args)
+        result = _judge(options, tool_args)
     except ZavorraError as error:
         print(f"zavorra: {error}", file=sys.stderr)
         return 2
@@ -102,7 +113,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if options.json:  # also with nothing judged: who reads it expects JSON
         print(as_json(result))
     elif not result.judged:
-        _say("zavorra: this change adds no Python code to judge")
+        _say("zavorra: this change adds no code to judge")
     elif options.diff:
         # As bytes: Windows would end the lines with \r\n, and git would refuse the patch.
         sys.stdout.flush()
@@ -131,12 +142,12 @@ class _Clock:
         return not self.interrupted and (self.end is None or time.monotonic() < self.end)
 
     @contextlib.contextmanager
-    def watch(self, search: Search) -> Iterator[None]:
+    def watch(self, search: Search, share: float = 1.0) -> Iterator[None]:
         self._search = search
         timer = None
         if self.end is not None:
             # The rest is for the last check, and to see what the lines do.
-            left = max(0.0, self.end - time.monotonic())
+            left = share * max(0.0, self.end - time.monotonic())
             rest = max(0.2 * left, min(0.6 * left, 2 * search.baseline.seconds))
             timer = threading.Timer(left - rest, self._stop)
             timer.daemon = True
@@ -165,16 +176,19 @@ class _Clock:
         _say("zavorra: stopping, after a last check of what was found (Ctrl-C again: at once)")
 
 
-def _judge(options: argparse.Namespace, pytest_args: list[str]) -> Result:
+def _judge(options: argparse.Namespace, args: list[str]) -> Result:
     clock = _Clock(options.minutes)
     directory = Path.cwd()
     change = read_change(directory, options.base)
-    files = split(change)
-    if not any(parts.judged for parts in files):
+    judging = judges(
+        change, directory, python=options.python, args=args, jobs=max(1, options.jobs),
+        examples=not options.no_examples, only=options.only or [], command=options.test, say=_say,
+    )  # fmt: skip
+    if not judging:
         return Result(change.description)
-    python = options.python or find_python(directory, change.root)
-    asked = [f"examples: {not options.no_examples}", *pytest_args]
-    state = last.state_of(change, directory, python, asked)
+    asked = [f"examples: {not options.no_examples}", f"{options.only} {options.test}", *args]
+    asked += [judge.python for judge in judging if isinstance(judge, PythonJudge)]
+    state = last.state_of(change, directory, asked)
     result = None if options.fresh else last.load(change.root, state)
     if result and not result.complete and not (options.apply or options.diff or options.json):
         result = None  # to ask again is to ask for more
@@ -182,30 +196,52 @@ def _judge(options: argparse.Namespace, pytest_args: list[str]) -> Result:
         _say("zavorra: nothing changed since the last time: this is what was found then")
         if not options.apply:
             return result
-    jobs = max(1, options.jobs)
-    runner = Runner(directory, python, pytest_args, jobs, examples=not options.no_examples)
     try:
         if result is None:
-            result = _search(change, files, runner, jobs, clock)
+            result = _search_all(change, judging, clock, max(1, options.jobs), keep=options.apply)
             last.store(change.root, state, result)
         elif result.sources:
-            runner.baseline((parts.file.path for parts in files), change.test_files)
+            for judge in judging:
+                if judge.name in result.passing:
+                    judge.baseline(change, look=False)
         if options.apply and result.sources:
-            _apply(change.root, result, runner)
+            _apply(change.root, result, judging)
     finally:
-        runner.close()
+        for judge in judging:
+            judge.close()
     return result
 
 
-def _search(
-    change: Change, files: list[FilePieces], runner: Runner, jobs: int, clock: _Clock
+def _search_all(
+    change: Change, judging: list[Judge], clock: _Clock, jobs: int, keep: bool
 ) -> Result:
-    judged = sum(len(parts.judged) for parts in files)
-    _say(f"zavorra: {judged} lines of code added {change.description}")
-    lines = {parts.file.path: parts.judged for parts in files}
-    baseline = runner.baseline(lines, change.test_files, lines)
-    files = [parts for parts in files if not _holds(parts, baseline.test_files)]
-    ignored = [parts for parts in files if not _holds(parts, baseline.loaded)]
+    """`keep`: the judges have more to do after this."""
+    left = sum(len(parts.judged) for judge in judging for parts in judge.files)
+    _say(f"zavorra: {left} lines of code added {change.description}")
+    result = Result(change.description)
+    for judge in judging:
+        mine = sum(len(parts.judged) for parts in judge.files)
+        if len(judging) > 1 and judge.name:
+            _say(f"zavorra: {judge.name}")
+        try:
+            result.add(judge.name, _search(change, judge, clock, mine / left, jobs))
+        except ZavorraError as error:
+            if len(judging) == 1:
+                raise
+            _say(f"zavorra: not judged: {error}")
+            result.not_judged += [parts.file.name for parts in judge.files if parts.judged]
+        finally:
+            if judge is not judging[-1] and not keep:
+                judge.close()
+        left -= mine
+    return result
+
+
+def _search(change: Change, judge: Judge, clock: _Clock, share: float, jobs: int) -> Result:
+    runner = judge.start()
+    baseline = judge.baseline(change)
+    files: list[Pieces] = [p for p in judge.files if not holds(p, baseline.test_files)]
+    ignored = [parts for parts in files if not holds(parts, baseline.loaded)]
     files = [parts for parts in files if parts not in ignored]
     if not files and not ignored:
         return Result(change.description)
@@ -213,12 +249,18 @@ def _search(
         raise ZavorraError(
             "the tests import none of the changed files. If the project is installed, "
             "install it in editable mode (pip install -e .)"
+            if judge.name == PYTHON
+            else f"no test runs anything in the changed files: {some(_names(ignored))}"
         )
-    _say(f"zavorra: {len(baseline.passed)} tests pass in {baseline.seconds:.1f}s")
+    checks = ", ".join(["", *sorted(name for name in runner.also if " > " not in name)])
+    count = len(baseline.passed - runner.also)
+    passing = f"{count} tests pass" if count != 1 else "1 test passes"
+    _say(f"zavorra: {passing} in {baseline.seconds:.1f}s{checks}")
     if baseline.seconds > SLOW and clock.end is None:
+        few = " To run only some tests: zavorra -- tests/unit" if judge.name == PYTHON else ""
         _say(
             "zavorra: this can take long. Ctrl-C stops it and shows what was found; --minutes "
-            "does so by itself. To run only some tests: zavorra -- tests/unit"
+            f"does so by itself.{few}"
         )
     silent = [
         f"{count} {what}"
@@ -227,29 +269,29 @@ def _search(
     ]
     if silent:
         _say(f"zavorra: {' and '.join(silent)}: the code only those tests need will be listed")
-    names = [parts.file.name for parts in ignored if parts.judged]
+    names = _names(ignored)
     if names:
-        _say(f"zavorra: not judged, since no test imports them: {_some(names)}")
+        why = "no test imports them" if judge.name == PYTHON else "no test runs any of them"
+        _say(f"zavorra: not judged, since {why}: {some(names)}")
     alone = [p.file.name for p in ignored if p.judged and is_left_behind(change.root, p.file)]
     if alone:
-        _say(f"zavorra: new, and nothing in the project has their name: {_some(alone)}")
+        _say(f"zavorra: new, and nothing in the project has their name: {some(alone)}")
     if not any(parts.judged for parts in files):
         return Result(change.description, not_judged=names)
     if runner.blind:
         _say(
             "zavorra: only --apply shows what these tests think, since they read your files or "
-            f"start programs that do: {_some(runner.blind)}"
+            f"start programs that do: {some(runner.blind)}"
         )
     progress = _Progress(runner)
-    search = Search(files, baseline, runner, jobs, progress)
-    with clock.watch(search):
+    search = Search(files, baseline, runner, jobs, progress, judge.is_broken())
+    with clock.watch(search, share):
         search.run()
-        effects = find_effects(search, runner, jobs, clock.has_time)
-        effects |= find_unused(change.root, search.accepted)
+        effects = judge.effects(change, search, clock.has_time)
     _progress_end()
     if search.dropped:
         _say(
-            f"zavorra: left out, since they do not pass every time: {_some(sorted(search.dropped))}"
+            f"zavorra: left out, since they do not pass every time: {some(sorted(search.dropped))}"
         )
     result = summarize(change, files, search, effects, runner.runs)
     result.not_judged = names
@@ -257,45 +299,25 @@ def _search(
     return result
 
 
-def _holds(parts: FilePieces, paths: Set[str]) -> bool:
-    return os.path.realpath(parts.file.path) in paths
+def _names(files: list[Pieces]) -> list[str]:
+    return [parts.file.name for parts in files if parts.judged]
 
 
-def _some(names: list[str]) -> str:
-    more = f" and {len(names) - 5} more" if len(names) > 5 else ""
-    return ", ".join(names[:5]) + more
-
-
-def split(change: Change) -> list[FilePieces]:
-    elsewhere = moved(change.before, change.after)
-    files = []
-    errors = []
-    for file in change.files:
-        try:
-            files.append(FilePieces(file, elsewhere))
-        except SyntaxError as error:  # a template, for example
-            place = f"{file.name}, line {error.lineno}" if error.lineno else file.name
-            errors.append(f"{place}: {error.msg}")
-    if errors and not files:
-        raise ZavorraError(errors[0])
-    if errors:
-        _say(f"zavorra: not judged, since it is not valid Python: {_some(errors)}")
-    return files
-
-
-def _apply(root: Path, result: Result, runner: Runner) -> None:
+def _apply(root: Path, result: Result, judging: list[Judge]) -> None:
     """Write the files, and put them back if the tests do not pass with what is on disk."""
-    tests = frozenset(result.passing)
     try:
         last.apply(root, result)
-        broken = runner.failing({}, tests)
-        if broken:
-            broken &= runner.failing({}, tests)
-        if broken:
-            raise ZavorraError(
-                "your files are as they were: with the lines gone from the disk, "
-                f"{_some(sorted(broken))} would fail. Does it start a program that reads them?"
-            )
+        for judge in judging:
+            if not (tests := frozenset(result.passing.get(judge.name, ()))):
+                continue
+            broken = judge.fails_on_disk(tests)
+            if broken:
+                broken &= judge.fails_on_disk(tests)
+            if broken:
+                raise ZavorraError(
+                    "your files are as they were: with the lines gone from the disk, "
+                    f"{some(sorted(broken))} would fail. Does it start a program that reads them?"
+                )
     except BaseException:
         with contextlib.suppress(ZavorraError):
             last.undo(root)
@@ -316,7 +338,7 @@ def _say(text: str) -> None:
 class _Progress:
     """How far it is: always there in a terminal, a line now and then in a log."""
 
-    def __init__(self, runner: Runner) -> None:
+    def __init__(self, runner: Tests) -> None:
         self.runner = runner
         self.started = self.said = time.monotonic()
 

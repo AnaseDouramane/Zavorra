@@ -14,9 +14,10 @@ import itertools
 import re
 import tokenize
 from collections import Counter
-from collections.abc import Iterable, Iterator, Set
+from collections.abc import Callable, Iterable, Iterator, Set
 from dataclasses import dataclass, field
 from functools import cached_property
+from typing import Protocol
 
 from zavorra.changes import ChangedFile
 from zavorra.meaning import (
@@ -51,6 +52,7 @@ class Piece:
     names: frozenset[str] = frozenset()
     definition: bool = False
     children: list[Piece] = field(default_factory=list)
+    outside: bool = False  # who calls it need not be in the project
 
     @cached_property
     def binds(self) -> bool:
@@ -76,6 +78,20 @@ class _Block:
     has_docstring: bool
 
 
+class Pieces(Protocol):
+    """What there is to know about a changed file, in any language."""
+
+    file: ChangedFile
+    judged: set[int]
+    statements: list[Piece]
+
+    def render(self, pieces: Iterable[Piece], blank: bool = False) -> str | None: ...
+
+    def leaves_undefined(self, source: str, new: Iterable[Piece] | None = None) -> bool: ...
+
+    def is_used(self, piece: Piece, others: Iterable[Piece]) -> bool: ...
+
+
 class FilePieces:
     """The pieces of one file, and the source without some of them."""
 
@@ -87,7 +103,7 @@ class FilePieces:
         self._blocks: list[_Block] = []
         self._old = definitions_in(file.old_source or "")
         # Lines that were not there before, not even in another form.
-        self.new = self.code & file.added - _edited(file)
+        self.new = self.code & file.added - edited(file, _is_code)
         self._undefined = undefined_names(file.source)
         self._undefined_in: dict[tuple[int, int], set[str] | None] = {}  # function -> names
         self._reaches_far = _FAR.search(file.source) is not None
@@ -149,6 +165,11 @@ class FilePieces:
         except (SyntaxError, ValueError):
             return None
         return source
+
+    def is_used(self, piece: Piece, others: Iterable[Piece]) -> bool:
+        """Whether something uses a definition, when `others` are gone."""
+        source = self.render([*others, piece])
+        return source is not None and self.leaves_undefined(source)
 
     def leaves_undefined(self, source: str, new: Iterable[Piece] | None = None) -> bool:
         """Whether something still uses a name that is gone, even if no test gets there.
@@ -417,19 +438,8 @@ class FilePieces:
         return self._code_in(_span(body[0])[0], _span(body[-1])[1])
 
     def _with_margins(self, start: int, end: int) -> frozenset[int]:
-        """The statement with the comments above it and the blank lines it leaves behind."""
-        lines, added = self.file.lines, self.file.added
-        while start - 1 in added and lines[start - 2].lstrip().startswith("#"):
-            start -= 1
-        before, after = start, end
-        while before - 1 in added and not lines[before - 2].strip():
-            before -= 1
-        while after + 1 in added and after < len(lines) - 1 and not lines[after].strip():
-            after += 1
-        # Keep the wider of the two gaps, so that what is left stays spaced as it was.
-        if after < len(lines) - 1 and start - before >= after - end:
-            return frozenset(range(start, after + 1))
-        return frozenset(range(before, end + 1))
+        lines = self.file.lines
+        return margins(self.file, start, end, lambda n: lines[n - 1].lstrip().startswith("#"))
 
 
 def _walk(source: str | None) -> Iterator[ast.AST]:
@@ -439,26 +449,71 @@ def _walk(source: str | None) -> Iterator[ast.AST]:
         return
 
 
-def _edited(file: ChangedFile) -> set[int]:
-    """New lines that are old ones changed or indented differently: a rewrite adds nothing."""
-    edited: set[int] = set()
+def margins(
+    file: ChangedFile, start: int, end: int, is_comment: Callable[[int], bool]
+) -> frozenset[int]:
+    """The statement with the comments above it and the blank lines it leaves behind."""
+    lines, added = file.lines, file.added
+    while start - 1 in added and is_comment(start - 1):
+        start -= 1
+    before, after = start, end
+    while before - 1 in added and not lines[before - 2].strip():
+        before -= 1
+    while after + 1 in added and after < len(lines) - 1 and not lines[after].strip():
+        after += 1
+    if before == 1 and after < len(lines) - 1:
+        return frozenset(range(1, after + 1))  # a file does not begin with blank lines
+    # Keep the wider of the two gaps, so that what is left stays spaced as it was.
+    if after < len(lines) - 1 and start - before >= after - end:
+        return frozenset(range(start, after + 1))
+    return frozenset(range(before, end + 1))
+
+
+def edited(file: ChangedFile, is_code: Callable[[str], bool], best: bool = False) -> set[int]:
+    """New lines that are old ones changed or indented differently: a rewrite adds nothing.
+
+    With `best`, an old line became the new one most like it, not the first one that is.
+    """
+    found: set[int] = set()
     left: Counter[str] = Counter()
     for hunk in file.hunks:
-        old = [line.strip() for line in hunk.old if _is_code(line)]
+        old = [line.strip() for line in hunk.old if is_code(line)]
         new = {n: file.lines[n - 1].strip() for n in range(hunk.start, hunk.end + 1)}
         new = {n: line for n, line in new.items() if re.search(r"\w", line)}
         for cutoff in (1.0, 0.6):  # the same line first, then the one it became
+            if best and cutoff < 1:
+                found |= _most_alike(old, {n: s for n, s in new.items() if n not in found}, cutoff)
+                break
             for n, line in new.items():
-                if n not in edited and (match := difflib.get_close_matches(line, old, 1, cutoff)):
-                    edited.add(n)
+                if n not in found and (match := difflib.get_close_matches(line, old, 1, cutoff)):
+                    found.add(n)
                     old.remove(match[0])
         left.update(old)
-    for n in sorted(file.added - edited):  # moved further than one hunk
+    for n in sorted(file.added - found):  # moved further than one hunk
         line = file.lines[n - 1].strip()
         if len(line) > 12 and left[line] > 0:
-            edited.add(n)
+            found.add(n)
             left[line] -= 1
-    return edited
+    return found
+
+
+def _most_alike(old: list[str], new: dict[int, str], cutoff: float) -> set[int]:
+    pairs = []
+    for position, line in enumerate(old):
+        matcher = difflib.SequenceMatcher(b=line)
+        for n, other in new.items():
+            matcher.set_seq1(other)
+            if matcher.real_quick_ratio() >= cutoff and matcher.quick_ratio() >= cutoff:
+                pairs.append((matcher.ratio(), -n, position))
+    taken: set[int] = set()
+    found: set[int] = set()
+    for ratio, n, position in sorted(pairs, reverse=True):
+        if ratio >= cutoff and position not in taken and -n not in found:
+            taken.add(position)
+            found.add(-n)
+    for position in sorted(taken, reverse=True):
+        del old[position]
+    return found
 
 
 def _span(node: ast.AST) -> tuple[int, int]:

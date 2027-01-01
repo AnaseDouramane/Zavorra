@@ -5,13 +5,13 @@ from __future__ import annotations
 import difflib
 import json
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from zavorra.changes import Change
 from zavorra.effects import NEVER, NOTHING, UNCHECKED, UNKNOWN, UNUSED, WORK, Effect
-from zavorra.pieces import FilePieces, Piece
+from zavorra.pieces import Piece, Pieces
 from zavorra.search import Search
 
 NEVER_RUNS = "no test runs it"
@@ -32,7 +32,7 @@ KINDS = {  # for the last lines, after the number of lines of each kind
     WORK: "run in tests, only to save work",
     UNCHECKED: "run in tests, with an effect that none checks",
     NEVER: "not run in any test",
-    UNKNOWN: "with an effect that could not be told",
+    UNKNOWN: "run in tests, which pass without them",
 }
 
 
@@ -67,16 +67,32 @@ class Result:
     left_out: list[str] = field(default_factory=list)  # tests that do not pass every time
     not_seen: list[str] = field(default_factory=list)  # tests that look at the files on disk
     complete: bool = True  # not stopped before the end
-    passing: list[str] = field(default_factory=list)  # the tests that pass without the lines
+    passing: dict[str, list[str]] = field(default_factory=dict)  # the tests, by language
 
     @property
     def percent(self) -> float:
         return 100 * self.unneeded / self.judged if self.judged else 0.0
 
+    def add(self, language: str, other: Result) -> None:
+        """What was found in the files of one language."""
+        self.judged += other.judged
+        self.unneeded += other.unneeded
+        self.tests += other.tests
+        self.runs += other.runs
+        self.findings += other.findings
+        self.sources |= other.sources
+        self.encodings |= other.encodings
+        self.not_judged += other.not_judged
+        self.left_out += other.left_out
+        self.not_seen += other.not_seen
+        self.complete = self.complete and other.complete
+        if other.passing:
+            self.passing[language] = other.passing[""]
+
 
 def summarize(
     change: Change,
-    files: list[FilePieces],
+    files: Sequence[Pieces],
     search: Search,
     effects: Mapping[Piece, Effect],
     runs: int,
@@ -100,10 +116,11 @@ def summarize(
         unneeded += len(seen)
     judged = sum(len(parts.judged) for parts in files)
     encodings = {parts.file.name: parts.file.encoding for parts in files}
+    tests = len(search.tests - search.runner.also)
     return Result(
-        change.description, judged, unneeded, len(search.tests), runs, findings, sources, encodings,
+        change.description, judged, unneeded, tests, runs, findings, sources, encodings,
         left_out=sorted(search.dropped), complete=search.complete,
-        passing=sorted(search.tests),
+        passing={"": sorted(search.tests)},
     )  # fmt: skip
 
 
@@ -161,10 +178,11 @@ def as_text(result: Result, style: Callable[[str, str], str]) -> str:
         out.append(f"  {_place(finding):>{wide}}  {code:<48}  {style('dim', finding.reason)}")
         if finding.example:
             out.append(f"  {'':>{wide}}    {_example(finding.example)}")
+    tests = f"all {result.tests} tests still pass" if result.tests > 1 else "the test still passes"
     headline = f"{result.unneeded} of {result.judged} added lines ({result.percent:.0f}%)"
     out += [
         "",
-        f"{style('bold', headline)} can go and all {result.tests} tests still pass.",
+        f"{style('bold', headline)} can go and {tests}.",
         *_kinds(result),
         "Each is code you do not need, or a test you do not have.",
     ]

@@ -106,7 +106,6 @@ def test_names_that_nothing_uses(project, capsys):
     findings = json.loads(capsys.readouterr().out)["findings"]
     assert [(finding["code"], finding["reason"]) for finding in findings] == [
         ("LIMIT = 3", "only lines that can go use it"),
-        ("def used():", "no test runs it"),
         ("def above(x):", "nothing in the project uses it"),
     ]
 

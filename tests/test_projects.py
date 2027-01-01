@@ -227,7 +227,7 @@ def test_stopping_is_quick_and_leaves_nothing(app, tmp_path_factory, signum, cod
     )
     assert process.stderr
     for line in process.stderr:
-        if b"tests pass" in line:
+        if b"test passes" in line:
             break
     time.sleep(1)
     process.send_signal(signum)

@@ -1,0 +1,133 @@
+# Well-known projects with tests that need nothing but the language itself and its packages.
+# `test` leaves a report at $OUT, or says on its output how each test went.
+
+[gin]
+language = "go"
+url = "https://github.com/gin-gonic/gin"
+test = "go test -json ./..."
+build = "go vet ./..."
+
+[chi]
+language = "go"
+url = "https://github.com/go-chi/chi"
+test = "go test -json ./..."
+build = "go vet ./..."
+
+[express]
+language = "javascript"
+url = "https://github.com/expressjs/express"
+setup = "npm install --silent --no-audit --no-fund"
+test = "npx mocha --require test/support/env --reporter xunit --reporter-option output=$OUT test/ test/acceptance/"
+
+[dayjs]
+language = "javascript"
+url = "https://github.com/iamkun/dayjs"
+setup = "npm install --silent --no-audit --no-fund --legacy-peer-deps"
+test = "TZ=Pacific/Auckland npx jest --json --outputFile=$OUT --coverage=false"
+
+[zustand]
+language = "typescript"
+url = "https://github.com/pmndrs/zustand"
+setup = "pnpm install --silent --frozen-lockfile"
+test = "npx vitest run --reporter=junit --outputFile=$OUT"
+build = "npx tsc --noEmit"
+
+[marked]
+language = "typescript"
+url = "https://github.com/markedjs/marked"
+setup = "npm install --silent --no-audit --no-fund && npm run build --silent"
+test = "node --test --test-reporter=junit --test-reporter-destination=$OUT test/unit/*.test.js test/run-spec-tests.js"
+build = "npx tsc --noEmit"
+
+[hono]
+language = "typescript"
+url = "https://github.com/honojs/hono"
+setup = "bun install --silent --frozen-lockfile || npm install --silent --no-audit --no-fund"
+test = "npx vitest run --project main --reporter=junit --outputFile=$OUT"
+build = "npx tsc --noEmit"
+
+[fd]
+language = "rust"
+url = "https://github.com/sharkdp/fd"
+test = "cargo test --no-fail-fast"
+build = "cargo check --all-targets"
+
+[json]
+language = "rust"
+url = "https://github.com/serde-rs/json"
+test = "cargo test --no-fail-fast"
+build = "cargo check --all-targets"
+
+[just]
+language = "rust"
+url = "https://github.com/casey/just"
+test = "cargo test --no-fail-fast"
+build = "cargo check --all-targets"
+
+[gson]
+language = "java"
+url = "https://github.com/google/gson"
+test = "mvn -B -q test -pl gson -Dmaven.test.failure.ignore -Denforcer.skip"
+build = "mvn -B -q test-compile -pl gson -Denforcer.skip"
+
+[jsoup]
+language = "java"
+url = "https://github.com/jhy/jsoup"
+test = "mvn -B -q test -Dmaven.test.failure.ignore"
+build = "mvn -B -q test-compile"
+
+[commons-csv]
+language = "java"
+url = "https://github.com/apache/commons-csv"
+test = "mvn -B -q test -Dmaven.test.failure.ignore -Drat.skip"
+build = "mvn -B -q test-compile -Drat.skip"
+
+[FluentValidation]
+language = "csharp"
+url = "https://github.com/FluentValidation/FluentValidation"
+setup = "dotnet restore"
+test = "dotnet test --logger 'trx;LogFileName=$OUT'"
+build = "dotnet build"
+
+[Humanizer]
+language = "csharp"
+url = "https://github.com/Humanizr/Humanizer"
+setup = "dotnet restore"
+test = "dotnet test --logger 'trx;LogFileName=$OUT'"
+build = "dotnet build"
+
+[monolog]
+language = "php"
+url = "https://github.com/Seldaek/monolog"
+setup = "composer update --quiet --no-interaction --ignore-platform-reqs"
+test = "vendor/bin/phpunit --log-junit $OUT"
+
+[PHP-Parser]
+language = "php"
+url = "https://github.com/nikic/PHP-Parser"
+setup = "composer update --quiet --no-interaction"
+test = "vendor/bin/phpunit --log-junit $OUT"
+
+[commonmark]
+language = "php"
+url = "https://github.com/thephpleague/commonmark"
+setup = "composer update --quiet --no-interaction"
+test = "vendor/bin/phpunit --log-junit $OUT"
+
+[faraday]
+language = "ruby"
+url = "https://github.com/lostisland/faraday"
+setup = "bundle config set --local path .gems && bundle install --quiet"
+test = "bundle exec rspec --format json --out $OUT"
+
+[rack]
+language = "ruby"
+url = "https://github.com/rack/rack"
+setup = "bundle config set --local path .gems && bundle install --quiet"
+test = "bundle exec ruby -Ilib -Itest -e 'Dir[%q(./test/spec_*.rb)].sort.each { |f| require f }' -- -v"
+
+[rake]
+language = "ruby"
+url = "https://github.com/ruby/rake"
+setup = "bundle config set --local path .gems && bundle install --quiet"
+test = "bundle exec ruby -Ilib -Itest -e 'Dir[%q(./test/test_*.rb)].sort.each { |f| require f }' -- -v"

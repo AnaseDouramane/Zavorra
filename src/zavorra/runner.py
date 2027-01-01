@@ -89,6 +89,7 @@ class Runner:
         self._numbers = itertools.count(1)
         self._baseline: Baseline | None = None
         self._judged: dict[str, list[int]] | None = None  # None: every line is
+        self.also: set[str] = set()
         self.blind: list[str] = []  # tests that can look at the files on disk
         self._server: Server | None = None
         self._early: Server | None = None  # does what the other cannot, not as fast

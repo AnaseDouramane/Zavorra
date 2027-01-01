@@ -11,7 +11,7 @@ from typing import Protocol
 
 from zavorra.changes import ChangedFile
 from zavorra.errors import ZavorraError
-from zavorra.pieces import WORD, FilePieces, Piece
+from zavorra.pieces import WORD, Piece, Pieces
 from zavorra.runner import SEED, Baseline
 
 Group = list[Piece]
@@ -22,6 +22,10 @@ RARE = 8  # lines with a word, few enough to think that they go together
 
 
 class Tests(Protocol):
+    runs: int
+    blind: list[str]  # tests that can look at the files on disk
+    also: set[str]  # names in the place of tests that are something else
+
     def prepare(self, base: dict[Path, str], tries: int) -> None: ...
 
     def passes(self, sources: dict[Path, str], tests: frozenset[str], inside: bool) -> bool: ...
@@ -59,13 +63,15 @@ class Search:
 
     def __init__(
         self,
-        files: Sequence[FilePieces],
+        files: Sequence[Pieces],
         baseline: Baseline,
         runner: Tests,
         jobs: int,
         progress: Callable[[int], None] = lambda lines: None,
+        is_broken: Callable[[dict[Path, str]], bool] = lambda sources: False,
     ) -> None:
-        self.files: dict[ChangedFile, FilePieces] = {f.file: f for f in files}
+        self.files: dict[ChangedFile, Pieces] = {f.file: f for f in files}
+        self._is_broken = is_broken  # though each file looks right on its own
         self.baseline = baseline
         self.runner = runner
         self.jobs = jobs
@@ -152,7 +158,7 @@ class Search:
         self.dropped |= tests
         self.tests -= tests
         self._always -= tests
-        if not self.tests:
+        if not self.tests - self.runner.also:
             raise ZavorraError("no test passes every time, so none can judge the change")
 
     def never_ran(self, piece: Piece) -> bool:
@@ -219,9 +225,11 @@ class Search:
         return [piece.children] if piece.children else []
 
     def _is_used(self, piece: Piece) -> bool:
-        parts = self.files[piece.file]
-        source = parts.render([*(p for p in self.accepted if p.file is piece.file), piece])
-        return source is not None and parts.leaves_undefined(source)
+        others = [p for p in self.accepted if p.file is piece.file]
+        return (
+            self.files[piece.file].is_used(piece, others)
+            or self._sources([*self.accepted, piece], blank=True, new=[piece]) is None
+        )
 
     def _again(self) -> None:
         """What only the pieces now gone were using can go too."""
@@ -425,7 +433,7 @@ class Search:
                 if fresh == []:
                     self._rendered[key] = source
                 sources[file.path] = source
-        return sources
+        return None if new != [] and self._is_broken(sources) else sources
 
     def _try(self, pieces: Group, new: Group) -> bool:
         if self._is_over():

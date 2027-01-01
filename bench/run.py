@@ -21,7 +21,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from zavorra.changes import is_test_file, read_change
-from zavorra.cli import split
+from zavorra.judge import split
 
 HERE = Path(__file__).parent
 # Outside this repository: a project with no pytest settings would find ours.

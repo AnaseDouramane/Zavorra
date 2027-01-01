@@ -1,0 +1,104 @@
+"""Copies of the project where the tests run, so that your files stay as they are."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import shutil
+import tempfile
+from collections.abc import Mapping, Set
+from pathlib import Path
+
+LINKED = {"node_modules", "vendor", ".yarn", "bower_components"}  # large, and nobody writes there
+LEFT_OUT = {".hg", ".svn", ".venv", "venv", "__pycache__", ".idea", ".vs", ".gradle", ".tox"}
+CACHES = {".cache", ".vite", ".vite-temp", ".vitest", ".package-lock.json"}  # tools write there
+
+
+def temporary(root: Path) -> Path:
+    """A folder for the copies, on the disk of the project if possible: files can be linked."""
+    device = root.stat().st_dev
+    for parent in (Path(tempfile.gettempdir()), Path.home() / ".cache"):
+        with contextlib.suppress(OSError):
+            parent.mkdir(exist_ok=True)
+            if parent.stat().st_dev == device:
+                return Path(tempfile.mkdtemp(prefix="zavorra-", dir=parent)).resolve()
+    return Path(tempfile.mkdtemp(prefix="zavorra-")).resolve()
+
+
+class Workspace:
+    def __init__(self, root: Path, path: Path, encodings: Mapping[Path, str], skip: Set[str]):
+        self.root = root.resolve()
+        self.path = path
+        self._encodings = encodings
+        self._changed: dict[Path, str | None] = {}  # what is not here as it is in the project
+        self._others: dict[Path, bytes | None] = {}  # files that are not judged, as they were
+        self.written: set[Path] = set()  # every file that has ever been something else
+        self.ready: set[object] = set()  # the tools that have done what they do only once
+        _copy(self.root, self.path, self.root, self.path, LEFT_OUT | skip, linked=False)
+
+    def place(self, path: Path) -> Path:
+        return self.path / path.relative_to(self.root)
+
+    def write(
+        self, sources: Mapping[Path, str], originals: Mapping[Path, str]
+    ) -> dict[Path, str | None]:
+        """Make the files like `sources`, and the others as they were. Returns what changed."""
+        wanted: dict[Path, str | None] = {
+            path: source for path, source in sources.items() if source != originals.get(path)
+        }
+        written = {
+            path: wanted[path] if path in wanted else originals.get(path)
+            for path in wanted.keys() | self._changed.keys()
+            if path not in self._changed
+            or path not in wanted
+            or wanted[path] != self._changed[path]
+        }
+        for path, source in written.items():
+            place = self.place(path)
+            if path not in originals and path not in self._others:
+                self._others[path] = place.read_bytes() if place.is_file() else None
+            place.unlink(missing_ok=True)  # it can be the same file as yours, by another name
+            if source is not None:
+                place.parent.mkdir(parents=True, exist_ok=True)
+                encoding = self._encodings.get(path, "utf-8")
+                place.write_bytes(source.encode(encoding, "surrogateescape"))
+            elif path not in wanted and (content := self._others.get(path)) is not None:
+                place.write_bytes(content)
+        self._changed = wanted
+        self.written |= written.keys()
+        return written
+
+
+def _copy(source: Path, target: Path, root: Path, copy: Path, skip: Set[str], linked: bool) -> None:
+    target.mkdir(parents=True, exist_ok=True)
+    try:
+        entries = list(os.scandir(source))
+    except OSError:
+        return
+    for entry in entries:
+        place = target / entry.name
+        if entry.name in skip or (linked and entry.name in CACHES):
+            continue
+        with contextlib.suppress(OSError):  # something that went away, or that nobody may read
+            if entry.is_symlink():
+                goes_to = os.readlink(entry.path)
+                if os.path.isabs(goes_to) and Path(goes_to).is_relative_to(root):
+                    goes_to = str(copy / Path(goes_to).relative_to(root))
+                place.symlink_to(goes_to)
+            elif entry.is_dir():
+                below = (
+                    linked
+                    or entry.name in LINKED
+                    or (entry.name == "objects" and source.name == ".git")
+                )
+                _copy(Path(entry.path), place, root, copy, skip if not below else set(), below)
+            elif entry.is_file():
+                if entry.name == ".git":
+                    continue  # of a worktree or a submodule: it would lead to your repository
+                if linked:
+                    try:
+                        os.link(entry.path, place)
+                        continue
+                    except OSError:
+                        pass  # on another disk
+                shutil.copy2(entry.path, place)

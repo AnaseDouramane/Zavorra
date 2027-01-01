@@ -1,4 +1,4 @@
-"""Read from git which lines of which Python files a change adds or replaces."""
+"""Read from git which lines of which files a change adds or replaces."""
 
 from __future__ import annotations
 
@@ -6,11 +6,16 @@ import io
 import re
 import subprocess
 import tokenize
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from zavorra.errors import ZavorraError
+from zavorra.languages.grammar import LANGUAGES, language_of
 
+SUFFIXES = (".py", *(suffix for language in LANGUAGES for suffix in language.suffixes))
+_LONG = 2000  # letters in a line that nobody wrote by hand
+_GENERATED = re.compile(r"@generated|\bDO NOT EDIT\b|\bauto-?generated\b", re.IGNORECASE)
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -48,9 +53,9 @@ class Change:
     description: str
     files: list[ChangedFile]
     test_files: list[Path] = field(default_factory=list)
-    # Everything in the changed files, as it was and as it is.
-    before: list[str] = field(default_factory=list)
-    after: list[str] = field(default_factory=list)
+    # Everything in the changed files, as it was and as it is, by their names.
+    before: dict[str, str] = field(default_factory=dict)
+    after: dict[str, str] = field(default_factory=dict)
 
 
 def git(root: Path, *args: str) -> str:
@@ -70,6 +75,8 @@ def _succeeds(root: Path, *args: str) -> str | None:
 
 
 def is_test_file(name: str) -> bool:
+    if (language := language_of(name)) is not None:
+        return language.is_test_file(name)
     path = PurePosixPath(name)
     if path.name == "conftest.py" or re.fullmatch(r"(test_.*|.*_test|tests)\.py", path.name):
         return True
@@ -81,7 +88,7 @@ def _in_environment(root: Path, name: str) -> bool:
     return any((root / folder / "pyvenv.cfg").exists() for folder in PurePosixPath(name).parents)
 
 
-def _choose_base(root: Path, base: str | None) -> tuple[str, str]:
+def _choose_base(root: Path, base: str | None, patterns: list[str]) -> tuple[str, str]:
     if base is not None:
         merge_base = _succeeds(root, "merge-base", base, "HEAD")
         if merge_base is None:
@@ -92,7 +99,7 @@ def _choose_base(root: Path, base: str | None) -> tuple[str, str]:
     head = _succeeds(root, "rev-parse", "HEAD")
     if head is None:
         raise ZavorraError("this repository has no commit to compare with yet")
-    if git(root, "status", "--porcelain", "--", "*.py").strip():
+    if git(root, "status", "--porcelain", "--", *patterns).strip():
         return head, "in uncommitted changes"
     for branch in ("origin/HEAD", "main", "master"):
         merge_base = _succeeds(root, "merge-base", branch, "HEAD")
@@ -112,7 +119,12 @@ def _shallow(root: Path) -> str:
     return ". This clone is shallow: get the history first (fetch-depth: 0 in GitHub Actions)"
 
 
-def decode(data: bytes) -> tuple[str, str]:
+def decode(data: bytes, name: str = "x.py") -> tuple[str, str]:
+    if not name.endswith(".py"):
+        try:
+            return data.decode("utf-8"), "utf-8"
+        except UnicodeDecodeError:
+            return data.decode("latin-1"), "latin-1"
     encoding, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
     return data.decode(encoding), encoding
 
@@ -124,15 +136,26 @@ def read_root(directory: Path) -> Path:
     return Path(top)
 
 
-def read_change(directory: Path, base: str | None = None) -> Change:
+def _is_generated(source: str) -> bool:
+    """Whether a tool wrote it, so that nobody would take lines out of it by hand."""
+    return (
+        _GENERATED.search("\n".join(source.split("\n", 10)[:10])) is not None
+        or max(map(len, source.split("\n"))) > _LONG
+    )
+
+
+def read_change(
+    directory: Path, base: str | None = None, suffixes: Iterable[str] = SUFFIXES
+) -> Change:
     root = read_root(directory)
-    commit, description = _choose_base(root, base)
+    patterns = [f"*{suffix}" for suffix in suffixes]
+    commit, description = _choose_base(root, base, patterns)
 
     hunks: dict[str, list[Hunk]] = {}
     old_names: dict[str, str | None] = {}
     diff = git(
         root, "diff", "-U0", "--inter-hunk-context=0", "-M", "--no-color", "--no-ext-diff",
-        "--src-prefix=a/", "--dst-prefix=b/", "--diff-filter=AMR", commit, "--", "*.py",
+        "--src-prefix=a/", "--dst-prefix=b/", "--diff-filter=AMR", commit, "--", *patterns,
     )  # fmt: skip
     current: list[Hunk] = []
     old_name: str | None = None
@@ -173,7 +196,8 @@ def read_change(directory: Path, base: str | None = None) -> Change:
             old_names[name] = old_name
     close()
 
-    for name in git(root, "ls-files", "-z", "-o", "--exclude-standard", "--", "*.py").split("\0"):
+    new = git(root, "ls-files", "-z", "-o", "--exclude-standard", "--", *patterns)
+    for name in new.split("\0"):
         if name and not _in_environment(root, name):
             hunks[name] = []
             old_names[name] = None
@@ -184,8 +208,10 @@ def read_change(directory: Path, base: str | None = None) -> Change:
         if is_test_file(name) or not path.is_file():
             continue
         try:
-            source, encoding = decode(path.read_bytes())
+            source, encoding = decode(path.read_bytes(), name)
         except (SyntaxError, UnicodeDecodeError):
+            continue
+        if language_of(name) is not None and _is_generated(source):
             continue
         lines = source.split("\n")
         old = old_names[name]
@@ -198,13 +224,14 @@ def read_change(directory: Path, base: str | None = None) -> Change:
             files.append(file)
     test_files = [root / name for name in hunks if is_test_file(name)]
     old = git(
-        root, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=DM", commit, "--", "*.py"
-    )
+        root, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=DM", commit, "--",
+        *patterns,
+    )  # fmt: skip
     changed = {name for name in old.split("\0") if name}
-    before = [git(root, "show", f"{commit}:{name}") for name in sorted(changed)]
-    after = [
-        (root / name).read_bytes().decode(errors="replace")
+    before = {name: git(root, "show", f"{commit}:{name}") for name in sorted(changed)}
+    after = {
+        name: (root / name).read_bytes().decode(errors="replace")
         for name in sorted(changed | set(hunks))
         if (root / name).is_file()
-    ]
+    }
     return Change(root, commit, description, files, test_files, before, after)

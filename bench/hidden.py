@@ -20,8 +20,9 @@ from pathlib import Path
 
 from run import HERE, JOBS, RESULTS, WORK, Skipped, check_out, run
 from zavorra.changes import read_change
-from zavorra.cli import split
 from zavorra.effects import find_effects, find_unused
+from zavorra.judge import split
+from zavorra.mentions import Mentions
 from zavorra.pieces import FilePieces
 from zavorra.runner import Baseline, Runner
 from zavorra.search import Search
@@ -36,7 +37,8 @@ def judge(tree: Path, runner: Runner) -> tuple[list[FilePieces], Baseline, Searc
     baseline = runner.baseline(lines, change.test_files, lines)
     loaded = baseline.loaded - baseline.test_files
     files = [parts for parts in files if os.path.realpath(parts.file.path) in loaded]
-    return files, baseline, Search(files, baseline, runner, JOBS)
+    is_broken = Mentions(change.root, [parts.file for parts in files]).broken
+    return files, baseline, Search(files, baseline, runner, JOBS, is_broken=is_broken)
 
 
 def hide(tree: Path, hidden: frozenset[str]) -> None:

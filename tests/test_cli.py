@@ -213,7 +213,7 @@ def test_no_python_change(project, capsys):
     project.write("notes.txt", "x")
     project.commit()
     assert main([]) == 0
-    assert "adds no Python code" in capsys.readouterr().err
+    assert "adds no code" in capsys.readouterr().err
 
 
 def test_pytest_arguments(changed, capsys):
@@ -269,7 +269,7 @@ def test_edits_are_left_alone(project, capsys):
     project.write("app.py", "def f(x, y=1):\n    return x * y\n\n\ndef g():\n    return 1\n")
     project.write("test_app.py", "from app import g\n\ndef test_g():\n    assert g() == 1\n")
     assert main([]) == 0
-    assert "adds no Python code" in capsys.readouterr().err
+    assert "adds no code" in capsys.readouterr().err
 
 
 def test_a_second_look_is_immediate_and_apply_uses_it(changed, capsys, monkeypatch):

@@ -21,12 +21,11 @@ from zavorra.report import Finding, Result
 _LARGE = 10**7
 
 
-def state_of(change: Change, directory: Path, python: str, pytest_args: Sequence[str]) -> str:
+def state_of(change: Change, directory: Path, asked: Sequence[str]) -> str:
     """A digest of all that git sees in the project, and of what was asked."""
     root = change.root
     digest = hashlib.sha256()
-    asked = [__version__, change.base, str(directory), python, *pytest_args]
-    digest.update(json.dumps(asked).encode())
+    digest.update(json.dumps([__version__, change.base, str(directory), *asked]).encode())
     digest.update(git(root, "rev-parse", "HEAD").encode())
     digest.update(git(root, "diff", "HEAD", "--binary", "--no-ext-diff").encode())
     for name in git(root, "ls-files", "-z", "-o", "--exclude-standard").split("\0"):
