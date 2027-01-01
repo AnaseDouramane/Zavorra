@@ -172,8 +172,15 @@ gson, Markdig, Monolog and Rack. **0 of 71** had a test or the build fail once t
 Three quarters of the lines in TypeScript are one commit of
 [marked](https://github.com/markedjs/marked/commit/1ce59ea827272b5d067f1e06d3ee4a1d52b1d9bb): what
 keeps old renderers working came in without a test that runs it. In five commits the limit of 12
-minutes ended the search before it was done. They ran two at a time on 4 cores. Zavorra was also
-tried out and fixed on these 24 projects, so they are no proof for a project it has never seen.
+minutes ended the search before it was done. They ran two at a time on 4 cores.
+
+Zavorra was tried out and fixed on those 24 projects, so they say little about one it has never
+seen. For that there are 8 more, one for each language, chosen at the end: urfave/cli, validator.js,
+zod, chrono, Commons CLI, Serilog, phpdoc-parser and Liquid. On the first run, **1 of 21** commits
+had tests fail with the lines gone: in zod, where the package's own test script does not start and
+Zavorra judged by the tests of another one. That is fixed, and now it is 0 of 24, with 14% of the
+lines that can go. So on a new project, look at how many tests Zavorra says that pass: it should be
+all of yours.
 [Every commit](https://github.com/AnaseDouramane/Zavorra/blob/main/bench/results/LANGUAGES.md)
 
 ## With a coding agent

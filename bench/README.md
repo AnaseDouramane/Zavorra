@@ -68,6 +68,17 @@ uv run python bench/languages.py --report   # writes results/LANGUAGES.md
 - These projects are also where the support for each language was tried out. What went wrong on
   their commits was fixed until nothing did, so the 0 says that it holds on code of many kinds,
   not how it would do on a project that it has never seen.
+- **The projects marked `new`**, one for each language, were chosen at the end, before Zavorra had
+  run on any of them. This is what the first run (commit `57b54c8`, 21 commits) got wrong there:
+  - zod `0a76f3d7ba`: 19 tests failed with the lines gone. The package's own test script does not
+    start, and Zavorra took the one test of another package for all there was. It now runs the
+    tests from the root, and judges nothing when those of a package do not run.
+  - Liquid `4e5198ba69`: Zavorra stopped, since it took `spec/` for RSpec's.
+  - urfave/cli `8e4a757f82` and Serilog `6e6507c4f0`: it could not tell which lines run.
+  - validator.js was not in that run: our setup did not install it.
+
+  The numbers in the report are from after those fixes: zod, urfave/cli and Serilog from commit
+  `57b6890`, validator.js from `438a6c5`, Liquid from `5ab6ce8`, the others from the first run.
 
 ## How to read it
 

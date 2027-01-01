@@ -25,10 +25,10 @@ On projects it had never seen:
 | Java | 1 | 3 | 0 | 67 | 2 (3%) | 195 s | 252 s |
 | C# | 1 | 3 | 0 | 255 | 14 (5%) | 338 s | 401 s |
 | PHP | 1 | 3 | 0 | 88 | 23 (26%) | 11 s | 76 s |
-| Ruby | 1 | 3 | 0 | 235 | 26 (11%) | 14 s | 190 s |
-| **All** | 8 | 24 | 0 | 950 | 128 (13%) | 160 s | 584 s |
+| Ruby | 1 | 3 | 0 | 282 | 34 (12%) | 29 s | 184 s |
+| **All** | 8 | 24 | 0 | 997 | 136 (14%) | 157 s | 584 s |
 
-Commits left out, as they are in our environment: many tests fail (7), no test passes (5), the build fails (2), setup (2), no test runs the files (1), tests that fail now and then (1), zavorra (1).
+Commits left out, as they are in our environment: many tests fail (7), no test passes (5), the build fails (2), setup (2), no test runs the files (1), tests that fail now and then (1).
 
 | Project | Commit | Judged | Can go | Tests | Seconds | Complete |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -124,6 +124,6 @@ Commits left out, as they are in our environment: many tests fail (7), no test p
 | phpdoc-parser | [8ce0d65bcd](https://github.com/phpstan/phpdoc-parser/commit/8ce0d65bcdd2c7f1c494746f4d1ee50d056f48fc) | 48 | 14 | 3534 | 76 | yes |
 | phpdoc-parser | [b9e61a61e3](https://github.com/phpstan/phpdoc-parser/commit/b9e61a61e39e02dd90944e9115241c7f7e76bfd8) | 24 | 7 | 3708 | 11 | yes |
 | phpdoc-parser | [af8e840551](https://github.com/phpstan/phpdoc-parser/commit/af8e840551031d254cfdb3a18a62c3470a309c10) | 16 | 2 | 1788 | 8 | yes |
-| liquid | [8ecb703d4d](https://github.com/Shopify/liquid/commit/8ecb703d4d5adb1a2b0c8b3d2510e21d018ee8d3) | 157 | 23 | 814 | 190 | yes |
-| liquid | [4b65a28722](https://github.com/Shopify/liquid/commit/4b65a287229599f09f5df5fe1a322e1ef44a25f7) | 58 | 1 | 864 | 14 | yes |
-| liquid | [5ec3008b37](https://github.com/Shopify/liquid/commit/5ec3008b37d934d71b17e77be45eb3b8e446a436) | 20 | 2 | 939 | 10 | yes |
+| liquid | [4e5198ba69](https://github.com/Shopify/liquid/commit/4e5198ba695580bd2975bda01dc8af564c31e54e) | 67 | 10 | 1062 | 29 | yes |
+| liquid | [8ecb703d4d](https://github.com/Shopify/liquid/commit/8ecb703d4d5adb1a2b0c8b3d2510e21d018ee8d3) | 157 | 23 | 814 | 184 | yes |
+| liquid | [4b65a28722](https://github.com/Shopify/liquid/commit/4b65a287229599f09f5df5fe1a322e1ef44a25f7) | 58 | 1 | 864 | 13 | yes |
