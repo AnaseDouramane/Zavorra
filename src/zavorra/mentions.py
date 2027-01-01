@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import re
+import symtable
 from collections.abc import Iterable, Iterator
 from functools import lru_cache
 from pathlib import Path
@@ -154,11 +155,10 @@ def _python(source: str) -> Names:
                     skip |= {id(part) for part in ast.walk(node.value)}
             elif isinstance(node, (ast.If, ast.Try, ast.With)):
                 stack.extend(n for n in ast.iter_child_nodes(node) if isinstance(n, ast.stmt))
+    used |= _read_in(source, tree)
     for each in ast.walk(tree):
         if isinstance(each, ast.Attribute):
             used |= {MEMBER + each.attr, each.attr}
-        elif isinstance(each, ast.Name) and not isinstance(each.ctx, ast.Store):
-            used.add(each.id)
         elif isinstance(each, ast.alias):
             used.add(each.name.rpartition(".")[2])
         elif isinstance(each, ast.keyword) and each.arg:
@@ -170,6 +170,29 @@ def _python(source: str) -> Names:
         ):
             used |= _said_in(each.value)
     return Names(frozenset(defined), frozenset(used))
+
+
+def _read_in(source: str, tree: ast.Module) -> set[str]:
+    """The names that are read, without the variables that belong to a function."""
+    try:
+        tables = [symtable.symtable(source, "<source>", "exec")]
+    except (SyntaxError, ValueError):
+        return {
+            node.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Store)
+        }
+    read: set[str] = set()
+    while tables:
+        table = tables.pop()
+        tables += table.get_children()
+        anywhere = table.get_type() in {"module", "class"}
+        for symbol in table.get_symbols():
+            if symbol.is_referenced() and (
+                anywhere or not (symbol.is_local() or symbol.is_free() or symbol.is_parameter())
+            ):
+                read.add(symbol.get_name())
+    return read
 
 
 def _said_in(text: str) -> set[str]:
