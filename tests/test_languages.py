@@ -85,7 +85,28 @@ OLD_JS = """
       return prices.reduce((a, b) => a + b, 0);
     }
 """
+PACKAGES = {  # the tests of `cart` do not run from its own folder
+    "packages/cart/package.json": """
+        {"name": "cart", "type": "module", "scripts": {"test": "node --test missing.test.js"}}
+    """,
+    "packages/cart/test/cart.test.js": TEST_JS % "node:test",
+    "packages/shop/package.json": """
+        {"name": "shop", "type": "module", "scripts": {"test": "node --test"},
+         "dependencies": {"cart": "*"}}
+    """,
+    "packages/shop/shop.test.js": "import { test } from 'node:test'; test('shop', () => {});",
+}
 SAMPLES = {
+    "packages": Sample(
+        ["node"],
+        {
+            "package.json": '{"scripts": {"test": "node --test packages/cart/test/cart.test.js"}}',
+            **PACKAGES,
+        },
+        "packages/cart/src/cart.js",
+        OLD_JS,
+        CART_JS,
+    ),
     "node": Sample(
         ["node"],
         {
@@ -751,3 +772,18 @@ def test_only_the_lines_with_a_mark_go(name, project, capfd):
     assert result["complete"]
     assert main(["--undo"]) == 0
     assert project.read(sample.code) == whole
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_a_package_whose_tests_do_not_run_is_not_judged(project, capfd):
+    for path, text in PACKAGES.items():
+        project.write(path, text)
+    code = "packages/cart/src/cart.js"
+    project.write(code, OLD_JS)
+    project.commit()
+    project.write(code, _without_marks(CART_JS)[0])
+
+    assert main([]) == 2
+    told = capfd.readouterr().err
+    assert "node finds no test in packages/cart" in told
+    assert f"no test runs anything in the changed files: {code}" in told

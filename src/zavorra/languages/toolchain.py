@@ -65,6 +65,10 @@ class Toolchain:
     relaxed: tuple[str, ...] = ()  # to add to what builds the probes: no linter likes them
     seeds: tuple[str, ...] = ()  # what it builds is slow to do again: take it from another copy
 
+    def above(self) -> Toolchain | None:
+        """The test tool of a folder further up, if there is one."""
+        return None
+
     def where(self, place: Path) -> Path:
         """Its folder in a copy of the project."""
         return place / self.directory.relative_to(self.root)

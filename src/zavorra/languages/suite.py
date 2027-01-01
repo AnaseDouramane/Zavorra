@@ -89,6 +89,8 @@ class Suite:
         self._ends_well: dict[int, bool] = {}  # tools whose last word means something
         self._lessons = Lessons(self.root, self._originals)
         self._broken = ""  # what a build that fails has said
+        self._dark = False  # nothing tells which lines run
+        self._idle: set[int] = set()  # tools that run no test by themselves
         self._timeout: float | None = None
         self._start = math.inf  # seconds that a try takes without the tests
         self._memory = 0  # bytes that the tests need
@@ -107,6 +109,7 @@ class Suite:
 
     def baseline(self, look: bool = True) -> Baseline:
         """Run everything as it is, and once more to see which lines run (if `look`)."""
+        known = len(self.tools)
         with ThreadPoolExecutor(2) as pool:
             try:
                 plain = pool.submit(self._first_run)
@@ -119,6 +122,10 @@ class Suite:
             except BaseException:
                 self.stop()
                 raise
+        if look and again is None and len(self.tools) > known:
+            again, hits = self._trace()
+        if look and again is None and self._dark:
+            self._say("zavorra: could not tell which lines the tests run: all of them count as run")
         if again is not None:
             # When a test brings all of them down, such as by a port that the other run has,
             # nothing says that there are more.
@@ -304,6 +311,7 @@ class Suite:
                     self._choose(place, number, choice)
             started = time.monotonic()
             outcome = self._tests(place, None, False, {})
+            self._look_above(place, outcome)
             seconds = time.monotonic() - started
             failed = outcome.failed - self._bad
             if failed and len(failed) < len(outcome.passed):  # now and then, or always?
@@ -320,6 +328,42 @@ class Suite:
             outcome.passed.add(check.name)
             outcome.units[check.name] = (number, "")
         return outcome, seconds
+
+    def _look_above(self, place: Workspace, outcome: Outcome) -> None:
+        """Where the tool of a package finds no test, the one of a folder above it may."""
+        for number, tool in enumerate([*self.tools]):
+            used = {number for number, _ in outcome.units.values()}
+            other = tool.above()
+            if number in used or not tool.knows_tests or not (other or len(self.tools) > 1):
+                continue
+            again = self._tests(place, {(number, "")}, False, {})
+            if again.units:
+                self._add_missing(outcome, again)
+                continue
+            self._idle.add(number)
+            while other and all(other.directory != tool.directory for tool in self.tools):
+                self.tools.append(other)
+                more = self._tests(place, {(len(self.tools) - 1, "")}, False, {})
+                self._add_missing(outcome, more)
+                outcome.log += more.log
+                if more.units:
+                    break
+                self._idle.add(len(self.tools) - 1)
+                other = other.above()
+            if any(self._own(parts) == number for parts in self.files):
+                place_of_it = tool.directory.relative_to(self.root).as_posix()
+                tail = _first([again.log])
+                self._say(f"zavorra: {tool.name} finds no test in {place_of_it}{tail}")
+
+    def _own(self, parts: CodePieces) -> int | None:
+        """The tool of the package that a file is in."""
+        path = self._real(parts.file.path)
+        found = [
+            (len(tool.directory.parts), number)
+            for number, tool in enumerate(self.tools)
+            if path.is_relative_to(self._real(tool.directory))
+        ]
+        return max(found)[1] if found else None
 
     def _tests_again(self) -> Outcome | None:
         """All the tests once more."""
@@ -399,8 +443,7 @@ class Suite:
             left = [parts for parts in left if parts not in wrong]
             if not wrong:
                 break
-        if outcome is not None:
-            self._say("zavorra: could not tell which lines the tests run: all of them count as run")
+        self._dark = outcome is not None
         return None, []
 
     def _trace_some(
@@ -509,17 +552,28 @@ class Suite:
             if unit is not None and mine[0] not in tests and " " in unit:
                 start = f"{unit.split(' ')[0]} "
                 mine = [u for u in tests if u[0] == number and (u[1] or "").startswith(start)]
-            if not mine or mine[0] not in tests:  # it can be any
-                mine = [(number, None)]
+            if not any(u in tests for u in mine):
+                # The tool of another package, whose tests use this one?
+                mine = [(other, unit) for other in range(len(self.tools)) if (other, unit) in tests]
+            if not mine or unit is None:  # it can be any
+                mine = [u for u in tests if u[1] is None]
             for line in lines:
                 reached[real, line].update(mine)
         units = {of_it for _, of_it in outcome.units.values()}
         together: dict[frozenset[tuple[int, str | None]], set[str]] = {}
         unknown: list[CodePieces] = []
+        working = {number for number, _ in tests}
+        tested = {  # where the tools work that have tests of their own, or those above them
+            number
+            for number, tool in enumerate(self.tools)
+            for other in working
+            if tool.directory.is_relative_to(self.tools[other].directory)
+        }
         for parts in self.files:
             real = os.path.realpath(parts.file.path)
             if parts.file.path not in self.traced:
-                unknown.append(parts)
+                if self._own(parts) is None or self._own(parts) in tested:
+                    unknown.append(parts)
             elif real not in loaded:
                 if any(tool.covers(parts.file.path, units) for tool in self.tools):
                     unknown.append(parts)
@@ -715,7 +769,7 @@ class Suite:
         twice: set[str] = set()
         for number, tool in enumerate(self.tools):
             some = None if units is None else sorted(u for n, u in units if n == number)
-            if some == []:
+            if some == [] or (some is None and number in self._idle):
                 continue
             if some and (len(some) > tool.most or not tool.selects or "" in some):
                 some = None
@@ -951,7 +1005,9 @@ def _end(log: str) -> str:
 
 def _first(logs: list[str]) -> str:
     lines = [line.strip() for log in logs for line in log.splitlines() if line.strip()]
-    found = next((line for line in lines if "error" in line.lower()), lines[0] if lines else "")
+    for sign in (r"error\b[^:]{0,20}: \S", "error", ""):
+        if found := next((line for line in lines if re.search(sign, line, re.IGNORECASE)), ""):
+            break
     return f" ({found[:120]})" if found else ""
 
 

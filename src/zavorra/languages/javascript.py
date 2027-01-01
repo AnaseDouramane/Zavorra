@@ -72,6 +72,14 @@ class NodeTool(Toolchain):
     def builds(self) -> bool:
         return any(check.builds for choice in self.checks for check in choice)
 
+    def above(self) -> Toolchain | None:
+        for folder in self.directory.parents:
+            if not folder.is_relative_to(self.root):
+                break
+            if tool := _tool(self.root, folder, self.args):
+                return tool
+        return None
+
     def environment(self) -> dict[str, str]:
         return {
             **self.variables,
