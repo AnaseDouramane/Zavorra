@@ -105,6 +105,7 @@ class DotNet(Toolchain):
     # Of each project, the tests that have passed with each version of .NET.
     passed: dict[str, dict[str, set[str]]] = field(default_factory=dict)
     most: int = 100_000
+    relaxed: tuple[str, ...] = ("-p:RunAnalyzers=false",)
 
     def environment(self) -> dict[str, str]:
         return {
@@ -179,7 +180,7 @@ class DotNet(Toolchain):
                 "</Target></Project>",
                 encoding="utf-8",
             )
-        return ["dotnet", "build", _QUICK, *command[3:], "-p:RunAnalyzers=false", "-m:2"]
+        return ["dotnet", "build", _QUICK, *command[3:], *self.relaxed, "-m:2"]
 
     @cached_property
     def versions(self) -> dict[str, str]:

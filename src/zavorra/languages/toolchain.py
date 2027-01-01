@@ -61,6 +61,7 @@ class Toolchain:
     most: int = 200  # units to name one by one: with more, everything runs
     knows_tests: bool = True  # and not only whether all of them pass
     compiles: bool = False  # running the tests builds them, which can take any time
+    relaxed: tuple[str, ...] = ()  # to add to what builds the probes: no linter likes them
     seeds: tuple[str, ...] = ()  # what it builds is slow to do again: take it from another copy
 
     def where(self, place: Path) -> Path:

@@ -377,7 +377,8 @@ class Suite:
             root = place.path
             for tool in self.tools:
                 for check in (c for choice in tool.checks for c in choice[:1] if c.builds):
-                    code, log = self._execute([*check.command], tool, root, {}, None)
+                    command = [*check.command, *tool.relaxed]
+                    code, log = self._execute(command, tool, root, {}, None)
                     if code != 0:
                         return Outcome(log=log), []
             outcome = self._tests(place, None, False, env)
