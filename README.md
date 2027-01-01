@@ -141,17 +141,17 @@ how it does on code it was not written for:
 
 - **0 of 96** had a test fail once the lines were gone, with the project's own pytest and
   without Zavorra.
-- **533 of 2982** added lines (18%) could go. In 37 commits, nothing could.
+- **528 of 2982** added lines (18%) could go. In 37 commits, nothing could.
 - Most of those lines do run in the tests: coverage counts them as fine.
 
 | Commits | Number | Lines that can go | 95% interval |
 | --- | --- | --- | --- |
 | Signed by a coding agent | 38 | 22% | 13% to 33% |
-| Not signed | 58 | 16% | 11% to 20% |
+| Not signed | 58 | 15% | 11% to 20% |
 
 This does not show that agents are worse: the intervals overlap, and without performance
 work, which no test is meant to notice, it is 18% and 15%. With one process each, half of the
-commits took less than 31 seconds; the slowest took 10 minutes.
+commits took less than 34 seconds; the slowest took 15 minutes.
 [Method](https://github.com/AnaseDouramane/Zavorra/blob/main/bench/README.md) ·
 [Every commit](https://github.com/AnaseDouramane/Zavorra/blob/main/bench/results/REPORT.md)
 

@@ -12,6 +12,7 @@ import json
 import os
 import random
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -23,7 +24,7 @@ from statistics import median
 from typing import Any
 from xml.etree import ElementTree
 
-from run import HERE, LARGEST, RESULTS, SMALLEST, WORK, run
+from run import HERE, LARGEST, RESULTS, SMALLEST, WORK, environment, run
 from zavorra.changes import is_test_file, read_change
 from zavorra.judge import judges
 from zavorra.languages.grammar import LANGUAGES
@@ -59,11 +60,17 @@ def commits(repository: Path, language: str) -> list[str]:
 def shell(tree: Path, command: str, out: Path | None = None) -> tuple[int, str]:
     if out is not None:
         command = command.replace("$OUT", str(out))
-    try:
-        done = run("bash", "-c", command, cwd=tree, timeout=900)
-    except subprocess.TimeoutExpired:
-        return -1, ""
-    return done.returncode, done.stdout + done.stderr
+    with subprocess.Popen(
+        ["bash", "-c", command], cwd=tree, env=environment(), stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+        start_new_session=True,
+    ) as process:  # fmt: skip
+        try:
+            log = process.communicate(timeout=900)[0]
+        except subprocess.TimeoutExpired:  # express, now and then: its report is there already
+            os.killpg(process.pid, signal.SIGKILL)
+            return -1, ""
+    return process.returncode, log
 
 
 def passing(tree: Path, spec: dict[str, str]) -> set[str]:

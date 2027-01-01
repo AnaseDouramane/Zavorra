@@ -46,7 +46,8 @@ anything real, run Zavorra in a container.
 - What each line does is compared by value. For an object that Zavorra cannot look into, or when
   two runs of the same code differ, it says only that no test fails.
 - A call in which a line matters is one that Zavorra made up. It can be one that never happens,
-  and when it finds none there can still be one. It looks only where a test calls the function,
+  and when it finds none there can still be one: how many calls it tries depends on the time, so
+  another run can find one that this run did not. It looks only where a test calls the function,
   on Linux and macOS, and not in functions that write files, start programs or use the network,
   since those calls are stopped. On macOS a library in C could still write a file by itself: see
   [SECURITY.md](../SECURITY.md). `--no-examples` turns this off.

@@ -92,10 +92,12 @@ uv run python bench/languages.py --report   # writes results/LANGUAGES.md
   were written after reading false alarms on commits of the first six projects. The report
   has the projects marked `new` in a row of their own: they were chosen when the rules were
   there, but a few bugs were fixed after a first, partial run on them.
-- The numbers are from commit `57b54c8`. The times are for one process per commit (`-j1`), four
+- The numbers are from commit `0468ed3`. The times are for one process per commit (`-j1`), four
   commits at once, on 4 cores. By default Zavorra uses all the cores, and takes less.
-- What a finding does can depend on chance, when a test draws random numbers or fails now and
-  then: another run can list a line more or less.
+- What Zavorra finds can depend on chance, when a test draws random numbers or fails now and
+  then: another run can list more lines, or fewer. In more-itertools `6887a7bd5a` a test divides by
+  a random number that can be 0, and fails two times in five. Zavorra listed 11 lines in one run
+  and 6 in another, and none that a test needs.
 - Only the tests in the repository count. sqlglot keeps some of its own in another one, and
   half of commit `54e1455fd7` is listed for that reason.
 - `silent` in the raw results says how many tests were skipped or failed in our

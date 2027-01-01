@@ -38,10 +38,14 @@ AGENT = re.compile(
 SKIPPED = ("doc", "example", "script", "benchmark", "noxfile", "setup.py", "tasks", ".")
 
 
+def environment() -> dict[str, str]:
+    """Without what the code of others has no business with."""
+    return {k: v for k, v in os.environ.items() if not re.search("TOKEN|SECRET|VIRTUAL_ENV", k)}
+
+
 def run(*command: str | Path, cwd: Path, timeout: float = 900) -> subprocess.CompletedProcess[str]:
-    env = {k: v for k, v in os.environ.items() if not re.search("TOKEN|SECRET|VIRTUAL_ENV", k)}
     return subprocess.run(
-        [str(c) for c in command], cwd=cwd, env=env, timeout=timeout, capture_output=True,
+        [str(c) for c in command], cwd=cwd, env=environment(), timeout=timeout, capture_output=True,
         text=True, errors="replace", check=False,
     )  # fmt: skip
 
