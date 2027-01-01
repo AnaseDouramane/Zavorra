@@ -26,6 +26,7 @@ EFFECTS = {
     WORK: "same results without it, with more work",
 }
 MANY = 20  # calls, to be worth a word
+MANY_FAIL = 0.1  # part of the tests
 KINDS = {  # for the last lines, after the number of lines of each kind
     UNUSED: "used by nothing that stays",
     NOTHING: "run in tests, with no effect",
@@ -59,6 +60,7 @@ class Result:
     judged: int = 0
     unneeded: int = 0
     tests: int = 0
+    failing: int = 0  # tests that fail with nothing taken out
     runs: int = 0
     findings: list[Finding] = field(default_factory=list)
     sources: dict[str, tuple[str, str]] = field(default_factory=dict)  # file -> before, after
@@ -78,6 +80,7 @@ class Result:
         self.judged += other.judged
         self.unneeded += other.unneeded
         self.tests += other.tests
+        self.failing += other.failing
         self.runs += other.runs
         self.findings += other.findings
         self.sources |= other.sources
@@ -118,7 +121,8 @@ def summarize(
     encodings = {parts.file.name: parts.file.encoding for parts in files}
     tests = len(search.tests - search.runner.also)
     return Result(
-        change.description, judged, unneeded, tests, runs, findings, sources, encodings,
+        change.description, judged, unneeded, tests, runs=runs, findings=findings,
+        sources=sources, encodings=encodings,
         left_out=sorted(search.dropped), complete=search.complete,
         passing={"": sorted(search.tests)},
     )  # fmt: skip
@@ -205,6 +209,9 @@ def as_text(result: Result, style: Callable[[str, str], str]) -> str:
         *_kinds(result),
         "Each is code you do not need, or a test you do not have.",
     ]
+    if result.failing > MANY_FAIL * (result.tests + result.failing):
+        what = f"{result.failing} tests fail" if result.failing > 1 else "a test fails"
+        out.append(f"But {what} with nothing taken out: the code only that needs is listed, too.")
     if not result.complete:
         out.append("This is what was found until it was stopped: there can be more.")
     return "\n".join(out)
@@ -252,6 +259,7 @@ def as_json(result: Result) -> str:
             "unneeded_lines": result.unneeded,
             "percent": round(result.percent, 1),
             "tests": result.tests,
+            "tests_failing": result.failing,
             "runs": result.runs,
             "findings": [vars(finding) for finding in result.findings],
             "not_judged": result.not_judged,

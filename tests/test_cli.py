@@ -148,6 +148,7 @@ def test_failing_tests_do_not_judge(changed, capsys):
     printed = capsys.readouterr()
     assert "all 2 tests" in printed.out
     assert "1 skipped and 1 failed" in printed.err
+    assert "But a test fails with nothing taken out" in printed.out
 
 
 def test_an_endless_loop_counts_as_a_failure(project, monkeypatch, capsys):

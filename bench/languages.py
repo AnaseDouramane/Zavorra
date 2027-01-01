@@ -67,32 +67,41 @@ def shell(tree: Path, command: str, out: Path | None = None) -> tuple[int, str]:
 
 
 def passing(tree: Path, spec: dict[str, str]) -> set[str]:
-    """The tests that pass, as the project's own tool tells it."""
+    return results(tree, spec)[0]
+
+
+def results(tree: Path, spec: dict[str, str]) -> tuple[set[str], int]:
+    """The tests that pass and how many do not, as the project's own tool tells it."""
     out = tree.parent / f"{tree.name}.report"
     for old in [out, *tree.glob("**/target/surefire-reports/*.xml")]:
         old.unlink(missing_ok=True)
     code, log = shell(tree, spec["test"], out)
     reports = [out] if out.exists() else sorted(tree.glob("**/target/surefire-reports/*.xml"))
     found: set[str] = set()
+    failed = 0
     for report in reports:
         text = report.read_text(encoding="utf-8-sig", errors="replace")
         if text.lstrip().startswith("<"):
             root = ElementTree.fromstring(text)
+            failed += len([*root.iter("failure"), *root.iter("error")])
             for case in root.iter("testcase"):
                 if not any(part.tag in {"failure", "error", "skipped"} for part in case):
                     found.add(f"{case.get('classname')}::{case.get('name')}")
             for case in root.iter():
                 if case.tag.endswith("}UnitTestResult") and case.get("outcome") == "Passed":
                     found.add(str(case.get("testName")))
+                failed += case.get("outcome") == "Failed" and "testName" in case.attrib
         elif text.strip():
             told = json.loads(text)
             for file in told.get("testResults", ()):
                 for case in file["assertionResults"]:
                     if case["status"] == "passed":
                         found.add(f"{Path(file['name']).name}::{case['fullName']}")
+                    failed += case["status"] == "failed"
             for case in told.get("examples", ()):
                 if case["status"] == "passed":
                     found.add(case["full_description"])
+                failed += case["status"] == "failed"
     if not reports:
         for line in log.splitlines():
             if line.startswith('{"') and '"Action":"pass"' in line:
@@ -100,10 +109,12 @@ def passing(tree: Path, spec: dict[str, str]) -> set[str]:
                 found.add(f"{event.get('Package')} {event.get('Test', '')}")
             elif match := re.match(r"test (.*) \.\.\. ok$|(.*) = \d+\.\d+ s = \.$", line):
                 found.add(re.sub(r" \(line \d+\)", "", match[1] or match[2]))
+            failed += bool(re.match(r"test .* \.\.\. FAILED$|.* = \d+\.\d+ s = [FE]$", line))
+            failed += line.startswith('{"') and '"Action":"fail"' in line
     if code == 0:
         found.add("(everything)")
     place = str(tree)
-    return {name.replace(place, "") for name in found}
+    return {name.replace(place, "") for name in found}, failed
 
 
 def measure(name: str, spec: dict[str, str], sha: str) -> dict[str, object]:
@@ -125,9 +136,11 @@ def measure(name: str, spec: dict[str, str], sha: str) -> dict[str, object]:
             if code:
                 return {**record, "skipped": "setup: " + log[-300:]}
         run("git", "checkout", "-q", "-f", sha, cwd=tree)
-        before = passing(tree, spec)
+        before, failed = results(tree, spec)
         if len(before) < 2:
             return {**record, "skipped": "no test passes"}
+        if failed > len(before) / 4:  # an old commit with a new compiler, for example
+            return {**record, "skipped": "many tests fail"}
         builds = "build" in spec and shell(tree, spec["build"])[0] == 0
         run("git", "checkout", "-q", "-f", sha, cwd=tree)
         started = time.monotonic()

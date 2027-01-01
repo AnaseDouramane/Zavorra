@@ -307,6 +307,7 @@ def _search(change: Change, judge: Judge, clock: _Clock, share: float, jobs: int
         )
     result = summarize(change, files, search, effects, runner.runs)
     result.not_judged = names
+    result.failing = baseline.failed
     result.not_seen = runner.blind
     return result
 
