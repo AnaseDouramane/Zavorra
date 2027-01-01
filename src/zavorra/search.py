@@ -128,6 +128,8 @@ class Search:
         if not failing:
             return False
         anyway, missing = self.runner.unsteady(failing)
+        if self._is_over():
+            return False  # maybe that was stopped half way: the last check tells
         self._alone |= anyway | (failing & self._always)
         self._drop(missing)
         self._known = {key: passed for key, passed in self._known.items() if passed}
@@ -295,16 +297,31 @@ class Search:
                     return
                 self._take_back(unlucky, OTHER_SEED)
                 continue
-            if self._take_back(failing, SEED):
-                continue
-            fresh = failing - self._always - self._alone
-            # Nothing new to learn from: trust no selection.
-            self._always = self._always | fresh if fresh else self.tests
-            candidates, self.accepted = self.accepted, []
-            if not fresh:
-                self._known.clear()
-                candidates = candidates[: len(candidates) // 2]
-            self._repair(candidates)
+            before = self.accepted
+            if not self._take_back(failing, SEED):
+                fresh = failing - self._always - self._alone
+                # Nothing new to learn from: trust no selection.
+                self._always = self._always | fresh if fresh else self.tests
+                candidates, self.accepted = self.accepted, []
+                if not fresh:
+                    self._known.clear()
+                    candidates = candidates[: len(candidates) // 2]
+                self._repair(candidates)
+            self._doubt(failing, before)
+
+    def _doubt(self, failing: frozenset[str], before: Group) -> None:
+        """When much of `before` went back: do these tests fail with nothing gone, too?
+
+        One that passed until now and fails from some moment on, such as on a busy machine or
+        when a file of its own is full, would take back all there is.
+        """
+        left = {id(piece) for piece in self.accepted}
+        if sum(id(piece) not in left for piece in before) < 2:
+            return
+        anyway, missing = self.runner.unsteady(self.tests)
+        if failing & (anyway | missing):
+            self._drop(anyway | missing)
+            self.accepted = before
 
     def _shake(self) -> None:
         """Run the tests that reach what is gone some more times, each with other random numbers.
@@ -323,7 +340,9 @@ class Search:
                 return
             by_themselves = self._sometimes(self.without([]) or {}, failing, CHANCES)
             self._drop(by_themselves)
+            before = self.accepted
             self._take_back(failing - by_themselves, SEED)
+            self._doubt(failing - by_themselves, before)
 
     def _sometimes(
         self, sources: dict[Path, str], tests: frozenset[str], times: int

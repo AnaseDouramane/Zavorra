@@ -133,6 +133,23 @@ def test_tests_that_fail_without_a_reason(app, capsys, tests, dropped):
     assert ("do not pass every time" in err) == dropped
 
 
+@pytest.mark.parametrize("times", [5, 10, 14])
+def test_a_test_that_fails_from_some_moment_on(app, tmp_path_factory, capsys, times):
+    """It fails whatever is gone: what the other tests say still holds."""
+    log = tmp_path_factory.mktemp("log") / "log"
+    app.write("app.py", f"{IDLE}\n\ndef never(x):\n    print(x)\n    return 2\n")
+    app.write(
+        "test_app.py",
+        f"{TEST}\n\nimport os\n\ndef test_moody():\n    assert f(1) == 1\n"
+        f"    with open({str(log)!r}, 'a') as log:\n        log.write('x')\n"
+        f"    assert os.path.getsize({str(log)!r}) < {times}\n",
+    )
+    assert main([]) == 0
+    out = capsys.readouterr().out
+    assert "def never(x):" in out
+    assert "y = 1" in out
+
+
 def test_no_test_that_passes_every_time(app, capsys):
     app.write(
         "test_app.py",

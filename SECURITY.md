@@ -24,7 +24,7 @@ Beyond that:
   file outside is not followed. What `--apply` replaced is in `.git/zavorra` until `--undo`.
 - With languages other than Python the tests run in copies, in a temporary folder that only you can
   read. They hold all that the project does, such as an `.env`, and are deleted at the end. After a
-  `kill -9` they stay: look for `zavorra-*` there.
+  `kill -9` they stay: look for `zavorra-*` and `zv*` there.
 - `node_modules` and `vendor` are linked in the copies. A file there that your tests write to is
   written in yours too by the first run, as when you run them yourself, and by no other.
 - It calls your functions with arguments that no test has. Python code cannot write files, start
