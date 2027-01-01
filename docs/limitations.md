@@ -61,7 +61,8 @@ The search, the last run of every test and `--apply` are the same. What is diffe
   says that no test runs it, that tests run it and pass without it, or that nothing uses it.
 - **Each try starts the test tool again**, in a copy of the project. That is quick with Go, Rust,
   Ruby, PHP and JavaScript, where a try takes about a second, and slow with Maven, Gradle and
-  `dotnet test`, where it takes from 3 to 10. Use `--minutes` there.
+  `dotnet test`, where it takes from 3 to 15. Rust compiles every example in the docs, so with
+  hundreds of them a try can take half a minute or more. Use `--minutes` there.
 - **The copies need space**: one for each job and one more, in the temporary folder.
   `node_modules` and `vendor` are not copied but linked, and `target` is copied with Rust.
   Java does not ask where temporary files go: what its tests leave there, stays there.
