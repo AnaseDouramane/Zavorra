@@ -131,7 +131,7 @@ def measure(name: str, spec: dict[str, str], sha: str) -> dict[str, object]:
         run("git", "checkout", "-q", "-f", sha, cwd=tree)
         started = time.monotonic()
         done = run(
-            sys.executable, "-m", "zavorra", "--base", "HEAD^", "--json", "--apply",
+            sys.executable, "-m", "zavorra", "--fresh", "--base", "HEAD^", "--json", "--apply",
             "--only", spec["language"], f"--minutes={MINUTES}",
             f"-j{os.environ.get('ZAVORRA_JOBS', '2')}", cwd=tree, timeout=60 * MINUTES * 3,
         )  # fmt: skip
@@ -172,8 +172,9 @@ def sample(name: str, spec: dict[str, str], n: int) -> None:
     known = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
     done = {record["commit"] for record in known}
     found = sum("skipped" not in record for record in known)
+    unusable = sum(not record.get("skipped", " lines").endswith(" lines") for record in known)
     for sha in shas:
-        if found >= n:
+        if found >= n or unusable >= UNUSABLE:
             return
         if sha in done:
             continue
@@ -182,6 +183,7 @@ def sample(name: str, spec: dict[str, str], n: int) -> None:
         except Exception as error:
             record = {"project": name, "commit": sha, "skipped": f"{type(error).__name__}: {error}"}
         found += "skipped" not in record
+        unusable += not str(record.get("skipped", " lines")).endswith(" lines")
         with path.open("a") as f:
             f.write(json.dumps(record) + "\n")
         told = record.get("skipped") or (
@@ -191,6 +193,7 @@ def sample(name: str, spec: dict[str, str], n: int) -> None:
         print(name, sha[:10], str(told)[-400:], flush=True)
 
 
+UNUSABLE = 8  # commits whose tests do not run here, before the next project
 LABELS = {"csharp": "C#", "php": "PHP", "javascript": "JavaScript", "typescript": "TypeScript"}
 
 

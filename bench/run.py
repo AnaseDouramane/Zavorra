@@ -107,7 +107,8 @@ def measure(name: str, spec: dict[str, list[str]], group: str, sha: str) -> dict
         before = passing(tree, python, args)
         started = time.monotonic()
         done = run(
-            sys.executable, "-m", "zavorra", "--base", "HEAD^", "--json", "--apply", f"-j{JOBS}",
+            sys.executable, "-m", "zavorra", "--fresh", "--base", "HEAD^", "--json", "--apply",
+            f"-j{JOBS}",
             "--python", python, "--", *args, cwd=tree, timeout=1500,
         )  # fmt: skip
         if done.returncode:
