@@ -91,6 +91,20 @@ SAMPLES = {
         {
             "package.json": '{"type": "module", "scripts": {"test": "node --test"}}',
             "test/cart.test.js": TEST_JS % "node:test",
+            "test/more.test.js": """
+                import { adds } from './tools/adds.js';
+
+                adds([1], 1);
+            """,
+            "test/tools/adds.js": """
+                import { test } from 'node:test';
+                import assert from 'node:assert';
+                import { total } from '../../src/cart.js';
+
+                export function adds(prices, sum) {
+                  test('adds', () => assert.strictEqual(total(prices), sum));
+                }
+            """,
         },
         "src/cart.js",
         OLD_JS,

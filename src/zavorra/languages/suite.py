@@ -203,9 +203,21 @@ class Suite:
         if not outcome.ended:
             return frozenset(), frozenset()
         gone = tests - outcome.passed - outcome.failed
+        found = set(outcome.units.values())
+        if self._select_less({self._where[t] for t in gone if t in self._where} - found):
+            return self.unsteady(tests, seed)
         failing = tests - outcome.passed - gone
         self._bad |= failing | gone
         return failing, gone
+
+    def _select_less(self, empty: set[tuple[int, str]]) -> bool:
+        """These units had tests with all the others, and have none alone: never run them so."""
+        numbers = {number for number, _ in empty}
+        tools = [tool for n, tool in enumerate(self.tools) if n in numbers and tool.selects]
+        for tool in tools:
+            tool.selects = False
+            self._say(f"zavorra: {tool.name} cannot run some tests alone: slower")
+        return bool(tools)
 
     def blamed(self) -> frozenset[str]:
         blamed, self._blamed = frozenset(self._blamed), set()

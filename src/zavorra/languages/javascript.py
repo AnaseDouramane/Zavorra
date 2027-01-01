@@ -135,11 +135,8 @@ class NodeTool(Toolchain):
                 cases.append(Case(file, name, status, seconds))
             return cases
         if self.kind == "node":
-            return [
-                Case(relative(test["file"] or "", place), *_status(test))
-                for line in _lines(report)
-                if isinstance(test := json.loads(line), dict)
-            ]
+            tests = [json.loads(line) for line in _lines(report)]
+            return [Case(_own(relative(test["file"], place)), *_status(test)) for test in tests]
         found = read_json(report)
         if self.kind == "mocha":
             if not found and (start := re.search(r"^\{$", log, re.MULTILINE)):
@@ -520,6 +517,11 @@ def _type_checks(root: Path, tool: NodeTool) -> list[list[Check]]:
 
 def _status(test: dict[str, Any]) -> tuple[str, str, float]:
     return str(test["name"]), str(test["status"]), number(test["seconds"])
+
+
+def _own(file: str) -> str:
+    """A test file, or nothing when a package has made the test: who used it is not known."""
+    return "" if "node_modules" in Path(file).parts else file
 
 
 def _lines(path: Path) -> list[str]:
