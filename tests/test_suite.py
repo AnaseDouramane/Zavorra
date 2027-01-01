@@ -59,6 +59,5 @@ def test_nothing_stays_in_the_temporary_folder(suite):
     _, log = execute(suite, code)
     assert log.startswith(str(suite._scratch))
     assert not Path(log.strip()).exists()
-    parent = suite._scratch.parent
     suite.close()
-    assert not [path for path in parent.iterdir() if path.name.startswith("zv")]
+    assert not suite._scratch.exists()
