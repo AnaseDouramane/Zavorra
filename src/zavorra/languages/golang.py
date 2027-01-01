@@ -143,6 +143,7 @@ class GoTool(Toolchain):
     """A unit is a test function, `import/path TestName`, or what a whole package says."""
 
     most: int = 100_000
+    compiles: bool = True
     total: int = 0  # probes
 
     @cached_property

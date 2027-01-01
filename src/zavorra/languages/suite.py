@@ -18,7 +18,7 @@ import tempfile
 import threading
 import time
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,6 +31,7 @@ from zavorra.languages.workspace import Workspace, temporary
 from zavorra.runner import SEED, Baseline
 
 MIN_TIMEOUT = 60.0
+MIN_ALONE = 30.0  # the same, for some tests that are there to run
 FAST = 5.0  # seconds for all the tests, to run some of them again and again
 LIKELY = 5  # tests to run before the others, since they have just failed
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -76,6 +77,7 @@ class Suite:
         self._baseline: Baseline | None = None
         self._where: dict[str, tuple[int, str]] = {}
         self._bad: set[str] = set()  # tests that fail as it is, now and then at least
+        self._quick = True  # until something goes wrong only without it
         self._stable: set[str] = set()  # the tests that have the same name each time
         self._renamed: dict[tuple[int, str], tuple[str, int, int]] = {}
         self._good: dict[tuple[tuple[str, str], ...], set[str]] = defaultdict(set)
@@ -169,6 +171,8 @@ class Suite:
         """
         outcome = self._run(sources, tests, stop, whole)
         failing = tests - outcome.passed
+        if whole and failing:
+            self._quick = False
         self._good[self._key(sources)] |= outcome.passed
         if stop and outcome.ended and outcome.built:
             blamed = sorted(failing & (outcome.failed or failing))[:5]
@@ -508,37 +512,40 @@ class Suite:
             for number, tool in enumerate(self.tools):
                 self._ready(place, number, tool)
             self._write(place, sources, whole)
+            quick = self._quick and not whole
             outcome = Outcome()
             before = [c for c in checks if self._is_first(c) and not (c.implied and mine)]
             for check in before:
                 if not (stop or not mine or check.builds):
                     continue
-                if not self._goes_well(place, check, sources, outcome) and (stop or check.builds):
+                fine = self._goes_well(place, check, sources, outcome, quick)
+                if not fine and (stop or check.builds):
                     outcome.built = False
                     return outcome
             if mine:
                 stop_here = stop and not self._shares(units, tests)
                 likely = self._likely(mine) if stop and units is not None else frozenset()
                 if likely:
-                    ran = self._tests(place, {self._where[t] for t in likely}, stop_here, {})
+                    some = {self._where[t] for t in likely}
+                    ran = self._tests(place, some, stop_here, {}, quick)
                     self._count(ran)
                     if likely - ran.passed:
                         ran.failed |= outcome.failed
                         return ran
-                ran = self._tests(place, units, stop_here, {})
+                ran = self._tests(place, units, stop_here, {}, quick)
                 self._count(ran)
                 ran.passed |= outcome.passed
                 ran.failed |= outcome.failed
                 outcome = ran
                 if units is not None:
-                    self._doubt(place, sources, units, outcome)
+                    self._doubt(place, sources, units, outcome, quick)
                 if stop and mine - outcome.passed:
                     return outcome
             implied = {check.name for check in checks if check.implied} if mine else set()
             outcome.passed |= implied - outcome.failed
             for check in checks:
                 if check.name not in outcome.passed | outcome.failed:
-                    self._goes_well(place, check, sources, outcome)
+                    self._goes_well(place, check, sources, outcome, quick)
             return outcome
 
     def _likely(self, tests: frozenset[str]) -> frozenset[str]:
@@ -546,12 +553,28 @@ class Suite:
         base = self._baseline
         if base is None or not all(tool.selects for tool in self.tools):
             return frozenset()
-        known = sum(base.times.values())
-        start = max(0.0, base.seconds - known) if known else 0.0
-        each = (base.seconds - start) / max(1, len(base.passed))
-        cost = sum(base.times.get(test, 0.0) for test in tests) if known else each * len(tests)
+        start, each = self._costs()
+        cost = sum(base.times.get(test, each) for test in tests)
         likely = frozenset([test for test in self._recent if test in tests][:LIKELY])
         return likely if cost > max(0.5, start) and 3 * len(likely) < len(tests) else frozenset()
+
+    def _costs(self) -> tuple[float, float]:
+        """Seconds to start, and for a test with no time of its own."""
+        base = self._baseline
+        if base is None:
+            return 0.0, 0.0
+        known = sum(base.times.values())
+        start = max(0.0, base.seconds - known) if known else 0.0
+        return start, 0.0 if known else base.seconds / max(1, len(base.passed))
+
+    def _time_of(self, number: int, units: Iterable[str]) -> float:
+        """Seconds that all the tests in `units` take, more or less."""
+        if self._baseline is None:
+            return math.inf
+        (start, each), inside = self._costs(), set(units)
+        times = self._baseline.times
+        mine = [test for test, (n, unit) in self._where.items() if n == number and unit in inside]
+        return start + sum(times.get(test, each) for test in mine)
 
     def _is_first(self, check: Check) -> bool:
         """Whether to run it before the tests: they need it, or it is much faster."""
@@ -569,8 +592,9 @@ class Suite:
         return {path: source for path, source in real.items() if source != self._originals[path]}
 
     def _goes_well(
-        self, place: Workspace, check: Check, sources: Mapping[Path, str], outcome: Outcome
-    ) -> bool:
+        self, place: Workspace, check: Check, sources: Mapping[Path, str], outcome: Outcome,
+        quick: bool,
+    ) -> bool:  # fmt: skip
         known = self._errors.get(check.name)
         if check.name in self._live:
             errors_now = self._live[check.name].ask(self._differ(sources), self._timeout)
@@ -578,7 +602,10 @@ class Suite:
             (outcome.passed if fine else outcome.failed).add(check.name)
             return fine
         tool = self.tools[self._where[check.name][0]]
-        code, outcome.log = self._execute([*check.command], tool, place.path, {}, self._timeout)
+        command = [*check.command]
+        if quick:
+            command = tool.quickly(place.path, command)
+        code, outcome.log = self._execute(command, tool, place.path, {}, self._timeout)
         fine = code == 0
         if code and known:
             errors = _told(check, outcome.log, place)
@@ -588,7 +615,7 @@ class Suite:
 
     def _doubt(
         self, place: Workspace, sources: Mapping[Path, str], units: set[tuple[int, str]],
-        outcome: Outcome,
+        outcome: Outcome, quick: bool,
     ) -> None:  # fmt: skip
         """A tool can say that something is wrong though every test passes.
 
@@ -603,7 +630,7 @@ class Suite:
             elif number not in self._ends_well:
                 self._write(place, {})
                 same = {unit for unit in units if unit[0] == number}
-                before = self._tests(place, same, False, {})
+                before = self._tests(place, same, False, {}, quick)
                 self._count(before)
                 self._ends_well[number] = before.clean.get(number, False)
             if self._ends_well.get(number, True):
@@ -612,7 +639,7 @@ class Suite:
 
     def _tests(
         self, place: Workspace, units: set[tuple[int, str]] | None, stop: bool,
-        extra: Mapping[str, str],
+        extra: Mapping[str, str], quick: bool = False,
     ) -> Outcome:  # fmt: skip
         outcome = Outcome()
         self.runs += 1
@@ -627,11 +654,16 @@ class Suite:
             workers = os.cpu_count() or 1
             if self._baseline is not None:
                 workers = max(1, workers // self.jobs)
+            timeout = self._timeout
+            if some is not None and timeout and not tool.compiles:
+                timeout = min(timeout, max(MIN_ALONE, 5 * self._time_of(number, some)))
             clean, logs = True, []
             report = work / "report"
             tool.before(place.path)
             for command in tool.commands(place.path, report, some, stop, workers):
-                code, log = self._execute(command, tool, place.path, extra, self._timeout)
+                if quick:
+                    command = tool.quickly(place.path, command)
+                code, log = self._execute(command, tool, place.path, extra, timeout)
                 logs.append(log)
                 clean = clean and code == 0
                 outcome.ended = outcome.ended and code is not None

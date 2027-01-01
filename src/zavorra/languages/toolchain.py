@@ -60,6 +60,7 @@ class Toolchain:
     selects: bool = True  # whether it can run only some units
     most: int = 200  # units to name one by one: with more, everything runs
     knows_tests: bool = True  # and not only whether all of them pass
+    compiles: bool = False  # running the tests builds them, which can take any time
     seeds: tuple[str, ...] = ()  # what it builds is slow to do again: take it from another copy
 
     def where(self, place: Path) -> Path:
@@ -91,6 +92,13 @@ class Toolchain:
     ) -> list[list[str]]:
         """What to run. After one that fails the others run only without `stop`."""
         raise NotImplementedError
+
+    def quickly(self, place: Path, command: Sequence[str]) -> list[str]:
+        """One of `commands`, or a check, for no more than most tries need.
+
+        The run at the end does without this, and when it fails, so do those after it.
+        """
+        return [*command]
 
     def read(self, place: Path, report: Path, log: str) -> list[Case]:
         raise NotImplementedError

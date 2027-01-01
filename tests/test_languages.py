@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 from textwrap import dedent
 from typing import NamedTuple
 
@@ -23,6 +24,21 @@ class Sample(NamedTuple):
     after: str  # a line that ends in `-` can go
     setup: list[str] = []  # noqa: RUF012
     linux: bool = False
+
+
+def _solution(*projects: str) -> str:
+    lines = ["Microsoft Visual Studio Solution File, Format Version 12.00"]
+    setup = []
+    for number, path in enumerate(projects, 1):
+        name, mine = Path(path).stem, f"{{{number:08}-0000-0000-0000-000000000000}}"
+        kind = "{9A19103F-16F7-4668-BE54-9A1E7A4F7556}"
+        lines += [f'Project("{kind}") = "{name}", "{path}", "{mine}"', "EndProject"]
+        for what in ("ActiveCfg", "Build.0"):
+            setup.append(f"{mine}.Debug|Any CPU.{what} = Debug|Any CPU")
+    lines += ["Global", "GlobalSection(SolutionConfigurationPlatforms) = preSolution"]
+    lines += ["Debug|Any CPU = Debug|Any CPU", "EndGlobalSection"]
+    lines += ["GlobalSection(ProjectConfigurationPlatforms) = postSolution", *setup]
+    return "\n".join([*lines, "EndGlobalSection", "EndGlobal"])
 
 
 CART_JS = """
@@ -348,6 +364,25 @@ SAMPLES = {
     "csharp": Sample(
         ["dotnet"],
         {
+            "Shop.sln": _solution(
+                "src/Shop/Shop.csproj",
+                "tests/Shop.Tests/Shop.Tests.csproj",
+                "tools/Report/Report.csproj",
+            ),
+            "tools/Report/Report.csproj": """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                    <OutputType>Exe</OutputType>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <ProjectReference Include="../../src/Shop/Shop.csproj" />
+                  </ItemGroup>
+                </Project>
+            """,
+            "tools/Report/Program.cs": """
+                System.Console.WriteLine(new Shop.Cart().Total(new[] { 1 }, 1));
+            """,
             "src/Shop/Shop.csproj": """
                 <Project Sdk="Microsoft.NET.Sdk">
                   <PropertyGroup>
@@ -394,6 +429,12 @@ SAMPLES = {
             public class Cart
             {
                 private readonly List<string> _events = new(); // -
+
+                // Only the program that no test needs calls this.
+                public int Total(int[] prices, int discount)
+                {
+                    return Total(prices) - discount;
+                }
 
                 public int Total(int[] prices)
                 {

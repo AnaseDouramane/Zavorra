@@ -79,4 +79,5 @@ The search, the last run of every test and `--apply` are the same. What is diffe
   `//go:build`) is not judged.
 - **JavaScript that is built first.** When the tests load `dist/`, the lines in `src/` change
   nothing: Zavorra notices that no test looks at the file, and does not judge it.
-- **Generated files**, and minified ones, are not judged.
+- **Generated files**, and minified ones, are not judged, in Python either. Zavorra knows them by
+  what they say at the top, or by `linguist-generated` in `.gitattributes`, and names them.

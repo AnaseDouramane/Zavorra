@@ -83,7 +83,9 @@ Steps 1 to 8 and 11 are the same for every language. In place of Python's own to
 - **The tests run in copies** of the project, in the temporary folder, with the project's own
   tool. Only those that reach a piece run, and the ones that have just failed go first.
 - **The compiler counts as a test**: `tsc`, `go vet`, `cargo check`, the build in Java and C#. If
-  it has errors before anything is taken out, only new ones count.
+  it has errors before anything is taken out, only new ones count. A try builds no more than it
+  needs: with Maven what has changed, in C# the projects with tests, for one version of .NET and
+  without analyzers. The last run builds everything again, and if that fails, lines go back.
 - **Names**: where no compiler looks for them (Python, JavaScript, PHP, Ruby), Zavorra does. A
   function that untested code of the project calls stays, and so does a variable that
   something still reads.

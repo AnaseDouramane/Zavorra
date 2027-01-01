@@ -129,6 +129,7 @@ _MAVEN = [*_QUIET, "-Dmaven.compiler.useIncrementalCompilation=false"]
 
 @dataclass(eq=False)
 class JavaTool(Toolchain):
+    compiles: bool = True
     total: int = 0  # probes
     modules: dict[str, str] = field(default_factory=dict)  # test class -> its module
     reports: str = ""
