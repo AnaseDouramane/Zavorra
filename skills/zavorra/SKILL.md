@@ -1,7 +1,7 @@
 ---
 name: zavorra
 description: Find the lines of a change that no test needs, then delete each or write its test. Use after writing or changing code that has tests (Python, JavaScript, TypeScript, Java, C#, Go, Rust, PHP, Ruby), before saying it is done, or when asked to simplify a change.
-allowed-tools: Bash(zavorra:*), Bash(uvx zavorra:*)
+allowed-tools: Bash(zavorra --json --minutes 10)
 ---
 
 Run it from the project, on the uncommitted changes or, when there are none, on the branch:
@@ -10,8 +10,9 @@ Run it from the project, on the uncommitted changes or, when there are none, on 
 zavorra --json --minutes 10
 ```
 
-If the command is missing, use `uvx zavorra`, in a Python project with `--python` and the
-project's interpreter. If it does not find the tests, say how to run them: `--test 'make check'`.
+If the command is missing, use
+`uvx --from git+https://github.com/AnaseDouramane/Zavorra zavorra`, in a Python project with
+`--python` and the project's interpreter. If it does not find the tests, say how to run them: `--test 'make check'`.
 
 For each entry in `findings`, read the code around it and choose one:
 

@@ -21,6 +21,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
+from zavorra.changes import environment as for_tests
 from zavorra.errors import ZavorraError
 from zavorra.server import AVAILABLE, Server
 
@@ -577,7 +578,7 @@ class Runner:
             "PYTHONHASHSEED": seed,
             # What Hypothesis learns from broken code is not worth keeping.
             "HYPOTHESIS_STORAGE_DIRECTORY": str(work / "hypothesis"),
-            **{name: value for name, value in os.environ.items() if name != "ZAVORRA_PID"},
+            **{name: value for name, value in for_tests().items() if name != "ZAVORRA_PID"},
             "PYTHONPATH": str(_INJECT) + (os.pathsep + path if path else ""),
             "ZAVORRA_SPEC": str(work / "spec.json"),
         }

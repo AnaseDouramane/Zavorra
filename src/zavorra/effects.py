@@ -20,6 +20,7 @@ from typing import Any, Protocol
 
 from zavorra.changes import ChangedFile, git
 from zavorra.errors import ZavorraError
+from zavorra.mentions import lines_with
 from zavorra.pieces import WORD, FilePieces, Piece
 from zavorra.search import Group, Search
 
@@ -35,6 +36,8 @@ _OUTPUT = {
     "prints": "what it prints or logs changes",
     "open": "the files it writes change",
     "subprocess.Popen": "the programs it starts change",
+    "os.putenv": "the environment variables it sets change",
+    "os.unsetenv": "the environment variables it sets change",
 }
 
 
@@ -102,20 +105,15 @@ def find_unused(
     named = {piece: names for piece, names in named.items() if len(names) == len(piece.names)}
     if not named:
         return {}
-    names = sorted(set().union(*named.values()))
-    words = [part for name in names for part in ("-e", name)]
-    try:
-        found = git(root, "grep", "-nwFIz", "--untracked", *words, "--", *patterns)
-    except ZavorraError:
-        return {}
+    names = set().union(*named.values())
     uses: dict[str, set[tuple[str, int]]] = defaultdict(set)
-    for each in found.split("\n"):
-        path, _, rest = each.partition("\0")
-        number, _, text = rest.partition("\0")
-        if number.isdigit():
-            for word in WORD.findall(text):
-                uses[word].add((os.path.realpath(root / path), int(number)))
-    own = {p: {(os.path.realpath(p.file.path), n) for n in p.deleted} for p in pieces}
+    real: dict[str, str] = {}
+    for path, number, text in lines_with(root, names, patterns):
+        if path not in real:
+            real[path] = os.path.realpath(root / path)
+        for word in names.intersection(WORD.findall(text)):
+            uses[word].add((real[path], number))
+    own = {p: {(p.file.real, n) for n in p.deleted} for p in pieces}
     gone = set().union(*own.values())
     unused = {}
     for piece, names_of_it in named.items():
@@ -289,7 +287,7 @@ def _difference(name: str, before: dict[str, Any], after: dict[str, Any]) -> str
         if old == new:
             continue
         if name == "output" or old[0] in _OUTPUT:
-            return _OUTPUT.get(old[0], f"what it does to files or programs changes ({old[0]})")
+            return _output(old[0])
         if old[:2] != new[:2]:
             return f"{new[0]} {new[1]}, not {old[1]}" if old[0] == new[0] else \
                 f"{new[0]} {new[1]}, where it {old[0]} {old[1]}"  # fmt: skip
@@ -304,5 +302,9 @@ def _difference(name: str, before: dict[str, Any], after: dict[str, Any]) -> str
         return f"leaves another {min(inner or names, key=lambda name: (len(name), name))}"
     if name == "output":
         kinds = {mark[0] for mark in (*before["marks"], *after["marks"])}
-        return _OUTPUT["prints" if "prints" in kinds else min(kinds)]
+        return _output("prints" if "prints" in kinds else min(kinds))
     return f"ends {after['count']} times, not {before['count']}"
+
+
+def _output(kind: str) -> str:
+    return _OUTPUT.get(kind, f"what it does to files or programs changes ({kind})")

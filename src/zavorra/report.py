@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import re
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
@@ -12,6 +13,7 @@ from typing import Any
 from zavorra.changes import Change
 from zavorra.effects import NEVER, NOTHING, UNCHECKED, UNKNOWN, UNUSED, WORK, Effect
 from zavorra.pieces import Piece, Pieces
+from zavorra.printable import in_line, printable
 from zavorra.search import Search
 
 NEVER_RUNS = "no test runs it"
@@ -196,11 +198,14 @@ def as_text(result: Result, style: Callable[[str, str], str]) -> str:
     for finding in result.findings:
         if finding.file != file:
             file = finding.file
-            out += ["", style("bold", file)] if out else [style("bold", file)]
-        code = finding.code if len(finding.code) <= 48 else finding.code[:47] + "…"
-        out.append(f"  {_place(finding):>{wide}}  {code:<48}  {style('dim', finding.reason)}")
+            out += ["", style("bold", in_line(file))] if out else [style("bold", in_line(file))]
+        code = printable(finding.code)
+        code = code if len(code) <= 48 else code[:47] + "…"
+        out.append(
+            f"  {_place(finding):>{wide}}  {code:<48}  {style('dim', in_line(finding.reason))}"
+        )
         if finding.example:
-            out.append(f"  {'':>{wide}}    {_example(finding.example)}")
+            out.append(f"  {'':>{wide}}    {in_line(_example(finding.example))}")
     tests = f"all {result.tests} tests still pass" if result.tests > 1 else "the test still passes"
     headline = f"{result.unneeded} of {result.judged} added lines ({result.percent:.0f}%)"
     out += [
@@ -243,13 +248,17 @@ def as_annotations(result: Result) -> str:
     """For GitHub Actions, which shows them next to the lines of the pull request."""
     out = []
     for finding in result.findings:
-        name = finding.file.replace("%", "%25").replace(",", "%2C").replace(":", "%3A")
-        text = f"{finding.reason[0].upper()}{finding.reason[1:]}".replace("%", "%25")
+        name = _escaped(finding.file).replace(",", "%2C").replace(":", "%3A")
+        text = _escaped(f"{finding.reason[0].upper()}{finding.reason[1:]}")
         out.append(
             f"::notice file={name},line={finding.start},endLine={finding.end},"
             f"title=No test needs this::{text}"
         )
     return "\n".join(out)
+
+
+def _escaped(text: str) -> str:
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 def as_json(result: Result) -> str:
@@ -275,12 +284,20 @@ def as_diff(result: Result) -> bytes:
     """The patch, with each file in its own encoding. Latin-1 stands for bytes here."""
     out: list[str] = []
     for path, sources in result.sources.items():
-        name = path.encode().decode("latin-1")
         encoding = result.encodings[path]
         old, new = (_lines(s.encode(encoding).decode("latin-1")) for s in sources)
-        for line in difflib.unified_diff(old, new, f"a/{name}", f"b/{name}"):
+        was, now = (_quoted(f"{side}/{path}").encode().decode("latin-1") for side in "ab")
+        for line in difflib.unified_diff(old, new, was, now):
             out.append(line if line.endswith("\n") else f"{line}\n\\ No newline at end of file\n")
     return "".join(out).encode("latin-1")
+
+
+def _quoted(name: str) -> str:
+    """A name as git writes it: in quotes when it has letters that could be something else."""
+    if not re.search(r'[\x00-\x1f\x7f"\\]', name):
+        return name
+    name = re.sub(r'["\\]', r"\\\g<0>", name)
+    return '"' + re.sub(r"[\x00-\x1f\x7f]", lambda m: f"\\{ord(m[0]):03o}", name) + '"'
 
 
 def _lines(source: str) -> list[str]:

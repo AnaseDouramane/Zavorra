@@ -34,7 +34,11 @@ def scratch() -> Path:
 
 
 class Workspace:
-    def __init__(self, root: Path, path: Path, encodings: Mapping[Path, str], skip: Set[str]):
+    """`since`: when the first tests began. What was written later is never linked."""
+
+    def __init__(
+        self, root: Path, path: Path, encodings: Mapping[Path, str], skip: Set[str], since: int
+    ):
         self.root = root.resolve()
         self.path = path
         self._encodings = encodings
@@ -42,7 +46,9 @@ class Workspace:
         self._others: dict[Path, bytes | None] = {}  # files that are not judged, as they were
         self.written: set[Path] = set()  # every file that has ever been something else
         self.ready: set[object] = set()  # the tools that have done what they do only once
-        _copy(self.root, self.path, self.root, self.path, LEFT_OUT | skip, linked=False)
+        self._since = since
+        self._linked: list[Path] = []  # folders with files that are yours, by another name
+        self._copy(self.root, self.path, LEFT_OUT | skip, linked=False)
 
     def place(self, path: Path) -> Path:
         return self.path / path.relative_to(self.root)
@@ -76,37 +82,61 @@ class Workspace:
         self.written |= written.keys()
         return written
 
+    def part_from_yours(self) -> None:
+        """Copy the linked files that the tests have written to, so that they do it no more."""
+        folders, self._linked = self._linked, []
+        while folders:
+            with contextlib.suppress(OSError), os.scandir(folders.pop()) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        folders.append(Path(entry.path))
+                    elif entry.is_file(follow_symlinks=False) and self._is_written(entry):
+                        part = f"{entry.path}.zavorra"
+                        shutil.copy2(entry.path, part)
+                        os.replace(part, entry.path)
 
-def _copy(source: Path, target: Path, root: Path, copy: Path, skip: Set[str], linked: bool) -> None:
-    target.mkdir(parents=True, exist_ok=True)
-    try:
-        entries = list(os.scandir(source))
-    except OSError:
-        return
-    for entry in entries:
-        place = target / entry.name
-        if entry.name in skip or (linked and entry.name in CACHES):
-            continue
-        with contextlib.suppress(OSError):  # something that went away, or that nobody may read
-            if entry.is_symlink():
-                goes_to = os.readlink(entry.path)
-                if os.path.isabs(goes_to) and Path(goes_to).is_relative_to(root):
-                    goes_to = str(copy / Path(goes_to).relative_to(root))
-                place.symlink_to(goes_to)
-            elif entry.is_dir():
-                below = (
-                    linked
-                    or entry.name in LINKED
-                    or (entry.name == "objects" and source.name == ".git")
-                )
-                _copy(Path(entry.path), place, root, copy, skip if not below else set(), below)
-            elif entry.is_file():
-                if entry.name == ".git":
-                    continue  # of a worktree or a submodule: it would lead to your repository
-                if linked:
-                    try:
-                        os.link(entry.path, place)
-                        continue
-                    except OSError:
-                        pass  # on another disk
-                shutil.copy2(entry.path, place)
+    def _is_written(self, entry: os.DirEntry[str]) -> bool:
+        return entry.stat(follow_symlinks=False).st_mtime_ns >= self._since
+
+    def _copy(self, source: Path, target: Path, skip: Set[str], linked: bool) -> None:
+        target.mkdir(parents=True, exist_ok=True)
+        try:
+            entries = list(os.scandir(source))
+        except OSError:
+            return
+        for entry in entries:
+            place = target / entry.name
+            if entry.name in skip or (linked and entry.name in CACHES):
+                continue
+            with contextlib.suppress(OSError):  # something that went away, or nobody may read
+                if entry.is_symlink():
+                    place.symlink_to(self._goes_to(entry, source))
+                elif entry.is_dir():
+                    below = (
+                        linked
+                        or entry.name in LINKED
+                        or (entry.name == "objects" and source.name == ".git")
+                    )
+                    if below and not linked:
+                        self._linked.append(place)
+                    self._copy(Path(entry.path), place, skip if not below else set(), below)
+                elif entry.is_file():
+                    if entry.name == ".git":
+                        continue  # of a worktree or a submodule: it would lead to your repository
+                    if linked and not self._is_written(entry):
+                        try:
+                            os.link(entry.path, place)
+                            continue
+                        except OSError:
+                            pass  # on another disk
+                    shutil.copy2(entry.path, place)
+
+    def _goes_to(self, link: os.DirEntry[str], folder: Path) -> str:
+        """Where a link goes in the copy: to what is there, or else to the same as yours does."""
+        goes_to = os.readlink(link.path)
+        absolute = Path(os.path.normpath(folder / goes_to))
+        if not absolute.is_relative_to(self.root):
+            return str(absolute)
+        if os.path.isabs(goes_to):
+            return str(self.path / absolute.relative_to(self.root))
+        return goes_to

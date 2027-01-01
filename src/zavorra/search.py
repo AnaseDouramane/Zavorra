@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import os
-from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Protocol
@@ -86,6 +85,9 @@ class Search:
         self._compared = False
         self._taken_back: frozenset[str] = frozenset()  # tests whose pieces were
         self._always: frozenset[str] = frozenset()
+        self._importers: dict[str, set[str]] = defaultdict(set)  # file -> tests that run a line
+        for (path, _), reached in baseline.tests.items():
+            self._importers[path] |= reached
         self._refused: Group = []
         self._rendered: dict[tuple[ChangedFile, bool, frozenset[int]], str] = {}
         self._known: dict[tuple[tuple[tuple[str, str], ...], frozenset[str]], bool] = {}
@@ -162,7 +164,7 @@ class Search:
             raise ZavorraError("no test passes every time, so none can judge the change")
 
     def never_ran(self, piece: Piece) -> bool:
-        ran = self.baseline.ran.get(os.path.realpath(piece.file.path), set())
+        ran = self.baseline.ran.get(piece.file.real, set())
         return not piece.body & ran
 
     def _idle(self, pieces: Iterable[Piece]) -> Iterable[Piece]:
@@ -173,9 +175,11 @@ class Search:
             else:
                 yield from self._idle(piece.children)
 
-    def _open(self, pieces: Iterable[Piece]) -> Group:
+    def _open(
+        self, pieces: Iterable[Piece], gone: Mapping[ChangedFile, Set[int]] | None = None
+    ) -> Group:
         """Leave out what an accepted piece already covers."""
-        gone = self._gone()
+        gone = self._gone() if gone is None else gone
         return [p for p in pieces if not (p.deleted & self.files[p.file].judged) <= gone[p.file]]
 
     def _gone(self) -> dict[ChangedFile, set[int]]:
@@ -190,7 +194,8 @@ class Search:
 
     def _settle(self, groups: list[Group], deeper: bool = True) -> None:
         while groups and not self._is_over():
-            groups = [g for group in groups if (g := self._open(group))]
+            gone = self._gone()
+            groups = [g for group in groups if (g := self._open(group, gone))]
             self.runner.prepare(self._sources(self.accepted, True, []) or {}, len(groups))
             if lost := self.runner.lost():  # they had another name, or need what is gone
                 self._drop(self.runner.unsteady(lost)[1])
@@ -460,7 +465,7 @@ class Search:
     def _tests_for(self, pieces: Group) -> frozenset[str]:
         tests: set[str] = set(self._always)
         for piece in pieces:
-            path = os.path.realpath(piece.file.path)
+            path = piece.file.real
             if path not in self.baseline.loaded:
                 continue
             first, last = piece.scope or (piece.start, piece.end)
@@ -468,12 +473,7 @@ class Search:
             for line in range(first, last + 1):
                 found |= self.baseline.tests.get((path, line), set())
             if piece.scope is None:
-                everyone = {
-                    test
-                    for (file, _), reached in self.baseline.tests.items()
-                    if file == path
-                    for test in reached
-                }
+                everyone = self._importers[path]
                 if not piece.definition:
                     found = everyone or set(self.baseline.passed)
                 elif not found:

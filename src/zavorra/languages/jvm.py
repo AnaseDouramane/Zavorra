@@ -13,8 +13,6 @@ from typing import NamedTuple
 
 from tree_sitter import Node
 
-from zavorra.changes import git
-from zavorra.errors import ZavorraError
 from zavorra.languages.code import CodePieces, walk
 from zavorra.languages.grammar import JAVA
 from zavorra.languages.grammar import words_of as _set
@@ -28,6 +26,7 @@ from zavorra.languages.toolchain import (
     lenient,
     matches,
 )  # fmt: skip
+from zavorra.mentions import files_with
 
 _ERRORS = r"^(?:\[ERROR\]\s+)?(\S+?\.java):\[?\d+(?:,\d+\])?:? (.*)$"
 _METHODS = _set("method_declaration constructor_declaration compact_constructor_declaration")
@@ -199,12 +198,9 @@ class Maven(JavaTool):
             whole = whole or before.rest != now.rest
             names.update(name for some, _ in before.members ^ now.members for name in some)
         if names and not whole:
-            words = [argument for name in sorted(names) for argument in ("-e", name)]
-            with contextlib.suppress(ZavorraError):  # none has them
-                found = git(self.root, "grep", "-zlwF", "--untracked", *words, "--", "*.java")
-                for name in found.split("\0")[:-1]:
-                    with contextlib.suppress(OSError):
-                        os.utime(place / name)
+            for name in files_with(self.root, names, ["*.java"]):
+                with contextlib.suppress(OSError):
+                    os.utime(place / name)
         if whole:
             for pom in self.where(place).rglob("pom.xml"):
                 for name in ("classes", "test-classes", "maven-status"):

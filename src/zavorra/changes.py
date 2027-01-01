@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import io
+import os
 import re
 import subprocess
 import tokenize
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path, PurePosixPath
 
 from zavorra.errors import ZavorraError
@@ -44,11 +46,16 @@ class ChangedFile:
     hunks: list[Hunk] = field(default_factory=list)
     old_source: str | None = None
 
+    @cached_property
+    def real(self) -> str:
+        """Its path as Python calls it, without links."""
+        return os.path.realpath(self.path)
+
     @property
     def source(self) -> str:
         return "\n".join(self.lines)
 
-    @property
+    @cached_property
     def added(self) -> frozenset[int]:
         return frozenset(n for hunk in self.hunks for n in range(hunk.start, hunk.end + 1))
 
@@ -66,10 +73,23 @@ class Change:
     after: dict[str, str] = field(default_factory=dict)
 
 
+# Inside a hook git sets these. Tests that use git would change your repository, not theirs.
+_OF_A_HOOK = {
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR",
+    "GIT_PREFIX",
+}  # fmt: skip
+
+
+def environment() -> dict[str, str]:
+    """The variables that the tests get."""
+    return {name: value for name, value in os.environ.items() if name not in _OF_A_HOOK}
+
+
 def git(root: Path, *args: str) -> str:
     done = subprocess.run(
-        ["git", "-c", "core.quotepath=off", *args], cwd=root, capture_output=True, check=False
-    )
+        ["git", "-c", "core.quotepath=off", *args], cwd=root, capture_output=True, check=False,
+        env={name: value for name, value in os.environ.items() if name != "GIT_DIFF_OPTS"},
+    )  # fmt: skip
     if done.returncode:
         raise ZavorraError(done.stderr.decode(errors="replace").strip() or f"git {args[0]} failed")
     return done.stdout.decode(errors="replace")
@@ -103,7 +123,8 @@ def _in_environment(root: Path, name: str) -> bool:
 
 def _choose_base(root: Path, base: str | None, patterns: list[str]) -> tuple[str, str]:
     if base is not None:
-        merge_base = _succeeds(root, "merge-base", base, "HEAD")
+        # An option would be something else for git than a name it does not know.
+        merge_base = None if base[:1] == "-" else _succeeds(root, "merge-base", base, "HEAD")
         if merge_base is None:
             raise ZavorraError(
                 f"git does not know '{base}', or it shares no history with HEAD{_shallow(root)}"
@@ -170,6 +191,22 @@ def _marked_as_generated(root: Path, names: Iterable[str]) -> set[str]:
     return {n for n, value in zip(told[::3], told[2::3], strict=False) if value in {"set", "true"}}
 
 
+_ESCAPES = {
+    "a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r",
+    '"': '"', "\\": "\\",
+}  # fmt: skip
+
+
+def _name_in(header: str) -> str:
+    """The name of a file after `--- a/` or `+++ b/`. Git puts those with odd letters in quotes."""
+    name = header[4:].rstrip("\t")
+    if name[:1] == '"':
+        name = re.sub(
+            r"\\([0-7]{3}|.)", lambda m: _ESCAPES.get(m[1]) or chr(int(m[1], 8)), name[1:-1]
+        )
+    return name[2:]
+
+
 def read_change(
     directory: Path, base: str | None = None, suffixes: Iterable[str] = SUFFIXES
 ) -> Change:
@@ -181,6 +218,7 @@ def read_change(
     old_names: dict[str, str | None] = {}
     diff = git(
         root, "diff", "-U0", "--inter-hunk-context=0", "-M", "--no-color", "--no-ext-diff",
+        "--no-textconv",
         "--src-prefix=a/", "--dst-prefix=b/", "--diff-filter=AMR", commit, "--", *patterns,
     )  # fmt: skip
     current: list[Hunk] = []
@@ -215,9 +253,9 @@ def read_change(
             close()
             old_name = None
         elif line.startswith("--- "):
-            old_name = None if line == "--- /dev/null" else line[6:].rstrip("\t")
+            old_name = None if line == "--- /dev/null" else _name_in(line)
         elif line.startswith("+++ "):
-            name = line[6:].rstrip("\t")
+            name = _name_in(line)
             current = hunks.setdefault(name, [])
             old_names[name] = old_name
     close()
@@ -232,7 +270,8 @@ def read_change(
     marked = _marked_as_generated(root, hunks)
     for name in sorted(hunks):
         path = root / name
-        if is_test_file(name) or not path.is_file():
+        # A link has no code of its own, and where it goes can be outside of the project.
+        if is_test_file(name) or path.is_symlink() or not path.is_file():
             continue
         try:
             source, encoding = decode(path.read_bytes(), name)

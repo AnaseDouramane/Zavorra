@@ -218,7 +218,8 @@ fast path: if no test notices, Zavorra lists it. That is why it says "code you d
 
 **Your tests run without parts of your code.** If a missing check could make a test delete
 or send something real, use a container. The calls with other arguments cannot write files,
-start programs or open connections; `--no-examples` turns them off.
+start programs or open connections; `--no-examples` turns them off. All that Zavorra can and
+cannot do to a project is in [SECURITY.md](https://github.com/AnaseDouramane/Zavorra/blob/main/SECURITY.md).
 
 It runs your whole suite at least twice and parts of it many times, so it is for a change that is
 ready, not for every save. Files that no test imports are named, not judged.

@@ -18,6 +18,9 @@ anything real, run Zavorra in a container.
   times: about once for each new line that has to stay, when each has its own test. With a slow
   suite, choose the tests that matter: `zavorra -- tests/unit`, or give it a limit:
   `--minutes 10`.
+- A change that is one very long file works too: 60,000 new lines of Python took 20 seconds, and
+  20,000 of JavaScript 12, with one quick test. What is nested thousands of levels deep is named,
+  not judged.
 - Large changes work, in more time. With a whole library as the change, on 4 cores: 1,198 lines
   took 2 minutes and 2,674 lines took 7. Of the 50,104 lines of sqlglot,
   with `--minutes 8`, it found 425 that can go; there are more that it had no time to find.
@@ -45,8 +48,8 @@ anything real, run Zavorra in a container.
 - A call in which a line matters is one that Zavorra made up. It can be one that never happens,
   and when it finds none there can still be one. It looks only where a test calls the function,
   on Linux and macOS, and not in functions that write files, start programs or use the network,
-  since those calls are stopped. It sees what Python code does; a library in C with a connection
-  of its own, such as some database drivers, could still use it. `--no-examples` turns this off.
+  since those calls are stopped. On macOS a library in C could still write a file by itself: see
+  [SECURITY.md](../SECURITY.md). `--no-examples` turns this off.
 - "Nothing in the project uses it" goes by the name, in Python files. A framework that finds
   your functions by itself, or somebody who imports your package, is not seen.
 - Forks need Linux or macOS. On Windows every try is a new process, which is slower.
@@ -64,7 +67,7 @@ The search, the last run of every test and `--apply` are the same. What is diffe
   `dotnet test`, where it takes from 3 to 15. Rust compiles every example in the docs, so with
   hundreds of them a try can take half a minute or more. Use `--minutes` there.
 - **The copies need space**: one for each job and one more, in the temporary folder.
-  `node_modules` and `vendor` are not copied but linked, and `target` is copied with Rust.
+  `node_modules` and `vendor` are not copied but linked, save for what the tests write to, and `target` is copied with Rust.
   Java does not ask where temporary files go: what its tests leave there, stays there.
   A test that needs a file that git ignores finds it there; one that needs the real path of the
   project, or a port that only one can use, can fail. Then Zavorra keeps lines that could go.

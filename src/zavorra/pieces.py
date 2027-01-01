@@ -21,6 +21,7 @@ from typing import Protocol
 
 from zavorra.changes import ChangedFile
 from zavorra.meaning import (
+    INVALID,
     Definition,
     definitions,
     definitions_in,
@@ -35,6 +36,8 @@ from zavorra.meaning import (
 _RETURN_NONE = ast.dump(ast.Return(ast.Constant(None)))
 _BINDS = re.compile(r"=|\b(import|def|class|as|for|case|global|nonlocal|type|del)\b")
 WORD = re.compile(r"[^\W\d]\w*")
+_FREE_WORD = re.compile(r"(?<![.\w])\w+")  # not the attribute of something
+FEW = 5  # names, to look for each by itself
 _FAR = re.compile(r"\b(global|nonlocal|import \*)")
 _JUMPS = (ast.Return, ast.Raise, ast.Continue, ast.Break)
 
@@ -162,7 +165,7 @@ class FilePieces:
             return source  # whoever runs it finds out
         try:
             compile(source, self.file.name, "exec", dont_inherit=True)
-        except (SyntaxError, ValueError):
+        except INVALID:
             return None
         return source
 
@@ -177,14 +180,17 @@ class FilePieces:
         `new` are the pieces to look at, in a `source` that has the lines where they were:
         without the others, it left nothing undefined.
         """
-        if new is not None and not any(self._may_leave_undefined(source, piece) for piece in new):
-            return False
+        if new is not None:
+            new = list(new)
+            words = set(_FREE_WORD.findall(source)) if len(new) > FEW else None
+            if not any(self._may_leave_undefined(source, piece, words) for piece in new):
+                return False
         try:
             return bool(undefined_names(source) - self._undefined)
-        except (SyntaxError, ValueError):
+        except INVALID:
             return True
 
-    def _may_leave_undefined(self, source: str, piece: Piece) -> bool:
+    def _may_leave_undefined(self, source: str, piece: Piece, words: Set[str] | None) -> bool:
         """A look at one function, or for one name: much faster, and never wrong with "no"."""
         if not piece.binds:
             return False
@@ -193,6 +199,8 @@ class FilePieces:
         if piece.scope is None:
             if piece.kind != "delete" or not piece.names:
                 return True
+            if words is not None:
+                return not words.isdisjoint(piece.names)
             names = "|".join(map(re.escape, piece.names))
             return re.search(rf"(?<![.\w])(?:{names})\b", source) is not None
         start, end = piece.scope
@@ -445,7 +453,7 @@ class FilePieces:
 def _walk(source: str | None) -> Iterator[ast.AST]:
     try:
         yield from ast.walk(ast.parse(source or ""))
-    except (SyntaxError, ValueError):
+    except INVALID:
         return
 
 
@@ -562,7 +570,7 @@ def _undefined_in(lines: list[str]) -> set[str] | None:
     """The names that a function gets from around it, or None when it is not valid."""
     try:
         return undefined_names("\n".join(["if 1:" if lines[0][:1].isspace() else "", *lines]))
-    except (SyntaxError, ValueError):
+    except INVALID:
         return None
 
 

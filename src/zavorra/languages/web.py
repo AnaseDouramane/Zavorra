@@ -10,11 +10,11 @@ from pathlib import Path, PurePosixPath
 
 from tree_sitter import Node
 
-from zavorra.changes import ChangedFile, git
-from zavorra.errors import ZavorraError
+from zavorra.changes import ChangedFile
 from zavorra.languages.code import CodePieces, walk
 from zavorra.languages.grammar import JAVASCRIPT, TYPESCRIPT, Language, language_of
 from zavorra.languages.names import imported_names, unresolved
+from zavorra.mentions import files_with
 from zavorra.pieces import WORD, Piece
 
 _MAKES = re.compile(r"\b(function|const|let|var|import|class|enum|namespace|require)\b")
@@ -157,16 +157,10 @@ class Links:
     def _importers(self, root: Path) -> list[Path]:
         if not self._stems:
             return []
-        patterns = [part for stem in sorted(set(self._stems.values())) for part in ("-e", stem)]
         globs = [f"*{suffix}" for suffix in SUFFIXES]
-        try:
-            found = git(root, "grep", "-lwFIz", "--untracked", *patterns, "--", *globs)
-        except ZavorraError:  # it finds nothing
-            return []
-        names = [name for name in found.split("\0") if name]
         return [
             root / name
-            for name in names
+            for name in files_with(root, set(self._stems.values()), globs)
             if not ((language := language_of(name)) and language.is_test_file(name))
         ]
 

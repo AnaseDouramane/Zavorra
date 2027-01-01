@@ -34,7 +34,8 @@ IN_ALL = 1_000_000
 marks = {}  # test -> function -> {"count": times it ended, "marks": the first ones}
 work = {}  # test -> functions of the project that ran, and lines and calls of the watched ones
 _nodes = collections.Counter()  # test, or None for all -> what was read of their values
-_names = {}  # code -> function, as the caller calls it
+_names = {}  # the id of a code -> how to call it
+_kept = []  # the code, so that nothing else gets its id
 _methods = set()  # names of methods to watch wherever they are defined
 _active = {}  # (thread, method, object) -> how many are running
 _given = {}  # frame that runs now -> what it was given, by name
@@ -94,7 +95,8 @@ def watch(code, functions):
 
 def watch_function(code, functions):
     if code.co_firstlineno in functions and code.co_flags & 1:
-        _names[code] = f"{code.co_qualname}:{code.co_firstlineno}"
+        _names[id(code)] = f"{code.co_qualname}:{code.co_firstlineno}"
+        _kept.append(code)
     watch(code, functions)
 
 
@@ -116,7 +118,7 @@ def _on_start(code, offset):
     count += bool(code.co_flags & 4) + bool(code.co_flags & 8)
     values = frame.f_locals
     given = code.co_varnames[:count]
-    if code not in _names:  # a method that is watched by its name: only the outermost one
+    if id(code) not in _names:  # a method that is watched by its name: only the outermost one
         key = (threading.get_ident(), code.co_name, id(values.get(given[0])))
         _active[key] = _active.get(key, 0) + 1
     if not code.co_flags & _SUSPENDS:  # one that waits for ever would keep them alive
@@ -130,7 +132,7 @@ def _on_start(code, offset):
 
 
 def _name(code):
-    name = _names.get(code)
+    name = _names.get(id(code))
     if name is None and code.co_name in _methods and code.co_flags & 1 and code.co_argcount:
         return "." + code.co_name
     return name
@@ -160,7 +162,7 @@ def _end(frame, how, value):
     if given is None:
         here = frame.f_locals
         given = {name: here[name] for name in code.co_varnames[:1] if name in here}
-    if code not in _names:
+    if id(code) not in _names:
         first = next(iter(given.values()), None)
         key = (threading.get_ident(), code.co_name, id(first))
         _active[key] = _active.get(key, 1) - 1

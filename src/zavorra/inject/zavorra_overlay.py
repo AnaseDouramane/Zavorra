@@ -20,7 +20,7 @@ lines = {}  # (file, line) -> the numbers of the tests that run it
 loaded = {}  # real path -> the name of the module
 spec = {}
 compiled = {}  # real path -> [(loader, code)], for a server
-started = set()  # functions of theirs that ran while the tests were collected
+started = set()  # the ids of functions of theirs that ran while the tests were collected
 blind = set()  # tests that read a changed file, or start a program that would not see ours
 _tool = None
 
@@ -179,8 +179,9 @@ def _start(event, callback):
 
 _child = False  # not in the process that runs the tests
 _told = None  # where a child writes down its lines
-_watched = {}  # code -> its file, and what to be told about it
-_hit = set()  # code that ran in this test
+# By the ids of code: two files can have the same function at the same line, which is equal.
+_watched = {}  # -> its file, what to be told about it, and the code itself, so that it stays
+_hit = set()  # what ran in this test
 
 
 def _watch(code, path, judged):
@@ -191,7 +192,7 @@ def _watch(code, path, judged):
     own = [line for _, _, line in code.co_lines() if line]
     inside = judged is None or any(min(own) <= line <= max(own) for line in judged if own)
     event = events.LINE if inside else events.PY_START
-    _watched[code] = (path, event)
+    _watched[id(code)] = (path, event, code)
     sys.monitoring.set_local_events(_tool, code, event)
     for const in code.co_consts:
         if hasattr(const, "co_code"):
@@ -199,12 +200,13 @@ def _watch(code, path, judged):
 
 
 def _line(code, line):
-    if code in _watched and _child:
-        _tell(_watched[code][0], line)
-    elif code in _watched:
+    watched = _watched.get(id(code))
+    if watched is not None and _child:
+        _tell(watched[0], line)
+    elif watched is not None:
         number = numbers.setdefault(current, len(numbers))
-        lines.setdefault((_watched[code][0], line), []).append(number)
-        _hit.add(code)
+        lines.setdefault((watched[0], line), []).append(number)
+        _hit.add(id(code))
     return sys.monitoring.DISABLE
 
 
@@ -234,11 +236,11 @@ def _function(code, offset):
 
 def _see_again():
     """Every line counts once for each test. `restart_events` would slow all of pytest down."""
-    codes = list(_hit)
+    watched = [_watched[each] for each in _hit]
     _hit.clear()
-    for code in codes:
+    for _, event, code in watched:
         sys.monitoring.set_local_events(_tool, code, 0)
-        sys.monitoring.set_local_events(_tool, code, _watched[code][1])
+        sys.monitoring.set_local_events(_tool, code, event)
 
 
 def _note_starts(code):
@@ -250,7 +252,7 @@ def _note_starts(code):
 
 
 def _note_start(code, offset):
-    started.add(code)
+    started.add(id(code))
     return sys.monitoring.DISABLE
 
 

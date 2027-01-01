@@ -14,6 +14,7 @@ import symtable
 from collections import Counter
 from collections.abc import Iterable, Iterator
 
+INVALID = (SyntaxError, ValueError, RecursionError, MemoryError)  # what parsing can end in
 Definition = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 _LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
 _LOGGERS = {"log", "logger", "logging"}
@@ -121,7 +122,7 @@ def _in_annotations(nodes: list[ast.AST]) -> set[str]:
             if isinstance(node, ast.Name):
                 used.add(node.id)
             elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                with contextlib.suppress(SyntaxError, ValueError):
+                with contextlib.suppress(*INVALID):
                     waiting.append(ast.parse(node.value, mode="eval"))
     return used - bound
 
@@ -167,7 +168,7 @@ def meaning(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> str:
 def meaning_of(source: str) -> str | None:
     try:
         return ast.dump(_Strip().visit(ast.parse(source)))
-    except (SyntaxError, ValueError):
+    except INVALID:
         return None
 
 
@@ -193,7 +194,7 @@ def header_meaning(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) 
 def definitions_in(source: str) -> dict[str, set[str]]:
     """The qualified names in a source, each with what it and its header mean."""
     found: dict[str, set[str]] = {}
-    with contextlib.suppress(SyntaxError, ValueError):
+    with contextlib.suppress(*INVALID):
         for name, node in definitions(ast.parse(source).body):
             found.setdefault(name, set()).update((meaning(node), header_meaning(node)))
     return found
@@ -208,6 +209,6 @@ def moved(before: Iterable[str], after: Iterable[str]) -> set[str]:
 def _count(sources: Iterable[str]) -> Counter[str]:
     found: Counter[str] = Counter()
     for source in sources:
-        with contextlib.suppress(SyntaxError, ValueError):
+        with contextlib.suppress(*INVALID):
             found.update(meaning(node) for _, node in definitions(ast.parse(source).body))
     return found

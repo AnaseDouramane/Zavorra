@@ -19,7 +19,9 @@ import warnings
 
 import zavorra_overlay as overlay
 
-_functions = {}  # code -> the functions made from it
+# By the ids of code: two files can have the same function at the same line, which is equal.
+_codes = {}  # -> the code
+_functions = {}  # -> the functions made from it
 _same = (
     "co_code", "co_names", "co_varnames", "co_freevars", "co_cellvars", "co_flags",
     "co_argcount", "co_posonlyargcount", "co_kwonlyargcount", "co_exceptiontable",
@@ -31,11 +33,12 @@ def serve(channels, missing=(), early=False):
     if any(not each.daemon for each in threading.enumerate()[1:]):
         return None  # a fork has none of the threads, and may wait for them for ever
     overlay.stop_noting_starts()
-    changed = {code for modules in overlay.compiled.values() for _, code in modules}
-    codes = {code for module in changed for code in _functions_in(module)}
+    for modules in overlay.compiled.values():
+        for _, module in modules:
+            _codes.update((id(code), code) for code in _functions_in(module))
     for each in gc.get_objects():
-        if type(each) is types.FunctionType and each.__code__ in codes:
-            _functions.setdefault(each.__code__, []).append(each)
+        if type(each) is types.FunctionType and id(each.__code__) in _codes:
+            _functions.setdefault(id(each.__code__), []).append(each)
     for channel in channels:
         for end in channel:
             os.set_inheritable(end, False)
@@ -125,16 +128,16 @@ def _prepare_probe(probe, patches, others):
         {
             code.co_qualname: code
             for each in outer
-            for code in (version.get(each, each), *_functions_in(version.get(each, each)))
+            for code in _with_inner(version.get(id(each), each))
             if code.co_firstlineno == probe["line"]
         }
         for version in (patches, others)
     )
     twins = {code: there[name] for name, code in here.items() if name in there}
     changes = [
-        (function, patches.get(code, code), others.get(code, code))
-        for code in patches.keys() | others.keys()
-        for function in _functions.get(code, ())
+        (function, patches.get(each, _codes[each]), others.get(each, _codes[each]))
+        for each in patches.keys() | others.keys()
+        for function in _functions.get(each, ())
     ]
     zavorra_probe.prepare(twins, changes)
 
@@ -164,6 +167,10 @@ def _kill_all(child):
             os.kill(child, signal.SIGKILL)
 
 
+def _with_inner(code):
+    return code, *_functions_in(code)
+
+
 def _functions_in(code, inside=True):
     """The functions of a module and of its classes, and those `inside` functions."""
     for const in code.co_consts:
@@ -175,7 +182,7 @@ def _functions_in(code, inside=True):
 
 
 def _patches(files):
-    """The code of the functions to change, before and after. None: that is not enough."""
+    """The id of the code of each function to change -> its new one. None: not enough."""
     patches = {}
     for path, source in files.items():
         for loader, old in overlay.compiled.get(path, ()):
@@ -190,7 +197,7 @@ def _patches(files):
                 if new is None or not _compare(old, new, pairs):
                     return None
             for before, after in pairs:
-                if before not in _functions or not _change(before, after, patches):
+                if id(before) not in _functions or not _change(before, after, patches):
                     return None
     return patches
 
@@ -199,14 +206,14 @@ def _change(before, after, patches):
     """Whether it can still change: not what it has done already, when it has run."""
     if before.co_freevars != after.co_freevars:
         return False
-    if before in overlay.started:
+    if id(before) in overlay.started:
         # A decorator, for example. The functions that it has made can still change.
         inner = []
         if not _compare(before, after, inner):
             return False
         if not all(_change(a, b, patches) for a, b in inner):
             return False
-    patches[before] = after
+    patches[id(before)] = after
     return True
 
 

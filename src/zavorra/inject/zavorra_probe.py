@@ -4,7 +4,8 @@ When a test calls the function, everything it needs is there: its arguments, the
 belongs to, the globals. So that is the moment to call it with something else: with an empty
 list, `None`, a constant from the code, or what another call had. Each such call happens twice,
 with the piece and without it, each time in a fork, so nothing of it stays. The forks cannot
-write files, start programs or reach a network.
+write files, start programs or reach a network: Python refuses that and, where Linux can, so
+does the kernel, since a library in C can do it without Python knowing.
 """
 
 import datetime
@@ -20,6 +21,7 @@ import pathlib
 import random
 import select
 import signal
+import struct
 import sys
 import threading
 import time
@@ -62,6 +64,7 @@ _tool = None
 _end = None
 _forked = False  # in one of the forks
 _refused = False
+_lock = None  # asks the kernel to refuse
 _code = None  # that of the function
 _free = {}  # name -> value, from the function around it
 _twins = {}  # code with the piece -> code without it
@@ -86,6 +89,7 @@ def start():
     if _tool is None:
         return
     watch._work = os.path.dirname(overlay.spec["out"])
+    _make_lock()
     monitoring.use_tool_id(_tool, "zavorra probe")
     monitoring.register_callback(_tool, monitoring.events.PY_START, _on_start)
     for code in _twins:
@@ -440,6 +444,8 @@ def _run(version, given, changes, everywhere, writes):
         signal.signal(each, signal.SIG_DFL)
     signal.setitimer(signal.ITIMER_PROF, SECONDS / 2)
     signal.setitimer(signal.ITIMER_REAL, SECONDS)
+    if _lock is not None:
+        _lock()
     _cut_off(writes)
     printed = io.StringIO()
     sys.stdout = sys.stderr = printed
@@ -526,6 +532,38 @@ def _cut_off(keep):
                 os.dup2(nothing, number)
         except OSError:
             continue
+
+
+def _make_lock():
+    """Landlock, which is in Linux since 5.13: any process can give up rights, for ever."""
+    global _lock
+    if sys.platform != "linux":
+        return
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None)
+        prctl, syscall = libc.prctl, libc.syscall  # to look for them later would be refused
+        create, add, restrict = (ctypes.c_long(number) for number in (444, 445, 446))
+        version = syscall(create, None, ctypes.c_size_t(0), 1)
+        if version < 1:
+            return
+        cut = (version >= 3) << 14  # to cut a file short
+        # To write, make, remove or start any file; TCP; to send signals to other processes.
+        asked = struct.pack("QQQ", 0x1FF3 | cut, 3 * (version >= 4), 3 * (version >= 6))
+        size = 24 if version >= 6 else 16 if version >= 4 else 8
+        rules = syscall(create, asked, ctypes.c_size_t(size), 0)
+        nothing = os.open(os.devnull, os.O_PATH)
+        syscall(add, rules, 1, struct.pack("=Qi", 2 | cut, nothing), 0)
+        os.close(nothing)
+    except (ImportError, OSError, AttributeError):
+        return
+
+    def lock():
+        prctl(38, 1, 0, 0, 0)  # no more rights from programs either: the kernel wants that
+        syscall(restrict, rules, 0)
+
+    _lock = lock
 
 
 class _Refused(BaseException):

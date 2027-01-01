@@ -10,7 +10,7 @@ from __future__ import annotations
 import ast
 import re
 import symtable
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence, Set
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -18,11 +18,13 @@ from typing import TYPE_CHECKING, NamedTuple
 from zavorra.changes import ChangedFile, git, is_test_file
 from zavorra.errors import ZavorraError
 from zavorra.languages.grammar import language_of
+from zavorra.meaning import INVALID
 from zavorra.pieces import WORD
 
 if TYPE_CHECKING:
     from tree_sitter import Node
 
+MANY = 200  # names
 MEMBER = "."  # before the names that only something else can have: `it.name`
 _PATH = re.compile(r"[\w.:\\/#@-]+")  # a string that can name something: "package.module:name"
 # Files that are not code in one of these languages, and name what is.
@@ -41,6 +43,48 @@ class Names(NamedTuple):
 
     defined: frozenset[str]
     used: frozenset[str]
+
+
+def files_with(root: Path, names: Set[str], globs: Sequence[str]) -> list[str]:
+    """The files that have one of some names in them."""
+    if len(names) > MANY:
+        return list(dict.fromkeys(path for path, _, _ in lines_with(root, names, globs)))
+    words = [part for name in sorted(names) for part in ("-e", name)]
+    try:
+        found = git(root, "grep", "-lwFIz", "--untracked", *words, "--", *globs)
+    except ZavorraError:  # it finds nothing
+        return []
+    return [name for name in found.split("\0") if name]
+
+
+def lines_with(root: Path, names: Set[str], globs: Sequence[str]) -> Iterator[tuple[str, int, str]]:
+    """The lines that have one of some names in them: the file, the number and the text.
+
+    Git looks for each name in each line: with thousands of names that takes minutes.
+    """
+    if len(names) <= MANY:
+        words = [part for name in sorted(names) for part in ("-e", name)]
+        try:
+            found = git(root, "grep", "-nwFIz", "--untracked", *words, "--", *globs)
+        except ZavorraError:  # it finds nothing
+            return
+        for each in found.split("\n"):
+            path, _, rest = each.partition("\0")
+            number, _, text = rest.partition("\0")
+            if number.isdigit():
+                yield path, int(number), text
+        return
+    wanted = {word for name in names for word in WORD.findall(name)}
+    for path in git(root, "ls-files", "-zco", "--exclude-standard", "--", *globs).split("\0"):
+        try:
+            data = (root / path).read_bytes() if path else b"\0"
+        except OSError:
+            continue
+        if b"\0" in data[:8000]:
+            continue
+        for n, text in enumerate(data.decode("utf-8", "replace").split("\n"), 1):
+            if not wanted.isdisjoint(WORD.findall(text)):
+                yield path, n, text
 
 
 class Mentions:
@@ -81,16 +125,12 @@ class Mentions:
 
     def _said(self, root: Path, names: set[str], suffixes: tuple[str, ...]) -> set[str]:
         """Those that files which did not change use."""
-        patterns = [part for name in sorted(names) for part in ("-e", name.lstrip(MEMBER))]
+        plain = {name.lstrip(MEMBER) for name in names}
         globs = [f"*.{suffix}" for suffix in (*suffixes, *_TEMPLATES, *_SETTINGS)]
-        try:
-            found = git(root, "grep", "-lwFIz", "--untracked", *patterns, "--", *globs)
-        except ZavorraError:  # it finds nothing
-            return set()
         said: set[str] = set()
-        for name in found.split("\0"):
+        for name in files_with(root, plain, globs):
             path = root / name
-            if not name or path in self._files or is_test_file(name):
+            if path in self._files or is_test_file(name):
                 continue
             try:
                 source = path.read_text("utf-8", "replace")
@@ -131,7 +171,7 @@ def _names(source: str, name: str) -> Names:
 def _python(source: str) -> Names:
     try:
         tree = ast.parse(source)
-    except (SyntaxError, ValueError):
+    except INVALID:
         words = frozenset(WORD.findall(source))
         return Names(frozenset(), words | {MEMBER + word for word in words})
     defined: set[str] = set()
@@ -176,7 +216,7 @@ def _read_in(source: str, tree: ast.Module) -> set[str]:
     """The names that are read, without the variables that belong to a function."""
     try:
         tables = [symtable.symtable(source, "<source>", "exec")]
-    except (SyntaxError, ValueError):
+    except INVALID:
         return {
             node.id
             for node in ast.walk(tree)

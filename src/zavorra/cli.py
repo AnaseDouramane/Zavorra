@@ -19,11 +19,13 @@ from zavorra.effects import is_left_behind
 from zavorra.errors import ZavorraError
 from zavorra.judge import PYTHON, Judge, PythonJudge, holds, judges, languages, some
 from zavorra.pieces import Pieces
+from zavorra.printable import printable
 from zavorra.report import Result, as_annotations, as_diff, as_json, as_text, summarize
 from zavorra.search import Search, Tests
 
 SLOW = 60.0  # seconds for all the tests
 QUIET = 30.0  # seconds without a word, in a log
+DEEP = 20_000  # calls within calls: expressions with thousands of terms are as deep
 _CODES = {"bold": "1", "dim": "2"}
 
 
@@ -97,8 +99,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     options = _parser().parse_args(args)
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="replace")  # code the terminal has no letters for
+    sys.setrecursionlimit(max(DEEP, sys.getrecursionlimit()))
     with contextlib.suppress(ValueError):  # not in the main thread
         signal.signal(signal.SIGTERM, _interrupt)
+        # The terminal was closed. With `nohup` that is no reason to stop.
+        if hasattr(signal, "SIGHUP") and signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
+            signal.signal(signal.SIGHUP, _interrupt)
     try:
         if options.undo:
             names = last.undo(read_root(Path.cwd()))
@@ -106,7 +112,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         result = _judge(options, tool_args)
     except ZavorraError as error:
-        print(f"zavorra: {error}", file=sys.stderr)
+        _say(f"zavorra: {error}")
         return 2
     except KeyboardInterrupt:
         return 130
@@ -120,9 +126,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stdout.buffer.write(as_diff(result))
         sys.stdout.buffer.flush()
     else:
-        print(as_text(result, _style))
-        if os.environ.get("GITHUB_ACTIONS") == "true" and result.findings:
-            print(as_annotations(result))
+        text = as_text(result, _style)
+        if os.environ.get("GITHUB_ACTIONS") != "true":
+            print(text)
+        else:
+            print(text.replace("##[", "## ["))  # or its log takes this for a command
+            if result.findings:
+                print(as_annotations(result))
     return int(options.fail_over is not None and result.percent > options.fail_over)
 
 
@@ -350,7 +360,7 @@ def _style(kind: str, text: str) -> str:
 
 
 def _say(text: str) -> None:
-    print(text, file=sys.stderr, flush=True)
+    print(printable(text), file=sys.stderr, flush=True)
 
 
 class _Progress:

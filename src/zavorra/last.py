@@ -6,6 +6,7 @@ at the list has only to write the files and to run the tests on them.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -27,7 +28,7 @@ def state_of(change: Change, directory: Path, asked: Sequence[str]) -> str:
     digest = hashlib.sha256()
     digest.update(json.dumps([__version__, change.base, str(directory), *asked]).encode())
     digest.update(git(root, "rev-parse", "HEAD").encode())
-    digest.update(git(root, "diff", "HEAD", "--binary", "--no-ext-diff").encode())
+    digest.update(git(root, "diff", "HEAD", "--binary", "--no-ext-diff", "--no-textconv").encode())
     for name in git(root, "ls-files", "-z", "-o", "--exclude-standard").split("\0"):
         path = root / name
         if any(part == "__pycache__" or part[:1] == "." for part in path.relative_to(root).parts):
@@ -53,7 +54,8 @@ def _write(root: Path, name: str, content: object) -> None:
 
 
 def store(root: Path, state: str, result: Result) -> None:
-    _write(root, "last.json", {"state": state, "result": asdict(result)})
+    with contextlib.suppress(OSError):  # nobody may write there: the next time takes longer
+        _write(root, "last.json", {"state": state, "result": asdict(result)})
 
 
 def load(root: Path, state: str) -> Result | None:
@@ -69,17 +71,27 @@ def load(root: Path, state: str) -> Result | None:
     return result
 
 
+def _inside(root: Path, name: str) -> Path:
+    path = root / name
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise ZavorraError(f"{name} is not in this project; nothing written")
+    return path
+
+
 def apply(root: Path, result: Result) -> None:
     """Write the files without the lines that can go. `undo` puts them back."""
     replaced: dict[str, tuple[str, str]] = {}
     for name, (before, after) in result.sources.items():
         encoding = result.encodings[name]
-        if (root / name).read_bytes() != before.encode(encoding):
+        if _inside(root, name).read_bytes() != before.encode(encoding):
             raise ZavorraError(f"{name} changed in the meantime; nothing written")
         # Latin-1 stands for bytes here.
         old, new = (text.encode(encoding).decode("latin-1") for text in (before, after))
         replaced[name] = (old, new)
-    _write(root, "undo.json", replaced)
+    try:
+        _write(root, "undo.json", replaced)
+    except OSError as error:
+        raise ZavorraError(f"could not save what to undo, so nothing written: {error}") from None
     for name, (_, new) in replaced.items():
         (root / name).write_bytes(new.encode("latin-1"))
 
@@ -88,14 +100,18 @@ def undo(root: Path) -> list[str]:
     """Put back what the last `apply` replaced."""
     path = _folder(root) / "undo.json"
     try:
-        replaced = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        replaced = {
+            _inside(root, name): (old.encode("latin-1"), new.encode("latin-1"))
+            for name, (old, new) in saved.items()
+        }
+    except (OSError, ValueError, TypeError, AttributeError):
         raise ZavorraError("there is nothing to undo") from None
-    for name, (old, new) in replaced.items():
-        now = (root / name).read_bytes() if (root / name).is_file() else b""
-        if now not in (old.encode("latin-1"), new.encode("latin-1")):
-            raise ZavorraError(f"{name} changed since then; nothing written")
-    for name, (old, _) in replaced.items():
-        (root / name).write_bytes(old.encode("latin-1"))
+    for place, (old, new) in replaced.items():
+        now = place.read_bytes() if place.is_file() else b""
+        if now not in (old, new):
+            raise ZavorraError(f"{place.relative_to(root)} changed since then; nothing written")
+    for place, (old, _) in replaced.items():
+        place.write_bytes(old)
     path.unlink()
-    return list(replaced)
+    return list(saved)

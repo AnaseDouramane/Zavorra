@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import shlex
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence, Set
@@ -17,6 +16,7 @@ from zavorra.languages.grammar import LANGUAGES, Language, language_of
 from zavorra.meaning import moved
 from zavorra.mentions import Mentions
 from zavorra.pieces import FilePieces, Piece, Pieces
+from zavorra.printable import in_line
 from zavorra.runner import Baseline, Runner, find_python
 from zavorra.search import Search, Tests
 
@@ -197,7 +197,7 @@ def judges(
                     PythonJudge(parts, directory, change.root, python, args, jobs, examples)
                 )
             continue
-        parts = [*_split_code(change, files)]
+        parts = [*_split_code(change, files, say)]
         if not name and any(language_of(file.name) is None for file in files):
             parts += split(change, say)
         if any(each.judged for each in parts):
@@ -233,8 +233,7 @@ def split(change: Change, say: Say = lambda text: None) -> list[FilePieces]:
         for sources in (change.before, change.after)
     )
     elsewhere = moved(before, after)
-    files = []
-    errors = []
+    files, errors, deep = [], [], list[str]()
     for file in change.files:
         if language_of(file.name) is not None:
             continue
@@ -243,6 +242,9 @@ def split(change: Change, say: Say = lambda text: None) -> list[FilePieces]:
         except SyntaxError as error:  # a template, for example
             place = f"{file.name}, line {error.lineno}" if error.lineno else file.name
             errors.append(f"{place}: {error.msg}")
+        except (RecursionError, MemoryError):
+            deep.append(file.name)
+    _say_deep(deep, say)
     if errors and len(errors) == len(change.files):
         raise ZavorraError(errors[0])
     if errors:
@@ -250,7 +252,12 @@ def split(change: Change, say: Say = lambda text: None) -> list[FilePieces]:
     return files
 
 
-def _split_code(change: Change, files: Iterable[ChangedFile]) -> list[Pieces]:
+def _say_deep(names: list[str], say: Say) -> None:
+    if names:
+        say(f"zavorra: not judged, since it is nested too deeply: {some(names)}")
+
+
+def _split_code(change: Change, files: Iterable[ChangedFile], say: Say) -> list[Pieces]:
     """The files in other languages, in pieces."""
     groups: dict[str, list[ChangedFile]] = defaultdict(list)
     for file in files:
@@ -268,6 +275,7 @@ def _split_code(change: Change, files: Iterable[ChangedFile]) -> list[Pieces]:
         "JavaScript": WebPieces, "TypeScript": WebPieces, "PHP": ScriptPieces, "Ruby": ScriptPieces,
     }  # fmt: skip
     found: list[Pieces] = []
+    deep: list[str] = []
     for name, some_files in groups.items():
         language = next(each for each in LANGUAGES if each.name == name)
         before, after = (
@@ -277,7 +285,12 @@ def _split_code(change: Change, files: Iterable[ChangedFile]) -> list[Pieces]:
         elsewhere = moved_code(before, after, language)
         needed = protected(change.root, language)
         kind = kinds.get(name, CodePieces)
-        found += [kind(file, language, elsewhere, needed) for file in some_files]
+        for file in some_files:
+            try:
+                found.append(kind(file, language, elsewhere, needed))
+            except RecursionError:
+                deep.append(file.name)
+    _say_deep(deep, say)
     return found
 
 
@@ -305,9 +318,9 @@ def _tools(
 
 
 def holds(parts: Pieces, paths: Set[str]) -> bool:
-    return os.path.realpath(parts.file.path) in paths
+    return parts.file.real in paths
 
 
 def some(names: Sequence[str]) -> str:
     more = f" and {len(names) - 5} more" if len(names) > 5 else ""
-    return ", ".join(names[:5]) + more
+    return ", ".join(map(in_line, names[:5])) + more

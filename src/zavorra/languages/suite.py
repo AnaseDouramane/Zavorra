@@ -24,6 +24,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from zavorra.changes import environment
 from zavorra.errors import ZavorraError
 from zavorra.languages.code import CodePieces
 from zavorra.languages.lessons import Lessons
@@ -102,6 +103,7 @@ class Suite:
         self._temporary = temporary(root)
         self._scratch = scratch()
         self._scratches = itertools.count()
+        self._since = time.time_ns() - 10**7  # the clock of the disk is a bit late
         self._free: queue.SimpleQueue[Workspace] = queue.SimpleQueue()
         self._made = 0
 
@@ -570,7 +572,7 @@ class Suite:
             if tool.directory.is_relative_to(self.tools[other].directory)
         }
         for parts in self.files:
-            real = os.path.realpath(parts.file.path)
+            real = parts.file.real
             if parts.file.path not in self.traced:
                 if self._own(parts) is None or self._own(parts) in tested:
                     unknown.append(parts)
@@ -582,7 +584,7 @@ class Suite:
                 baseline.ran[real] |= parts.outside
         seen = {parts.file.path for parts in self.sees(unknown)} if unknown else set()
         for parts in self.files:
-            real = os.path.realpath(parts.file.path)
+            real = parts.file.real
             if parts.file.path in seen:
                 loaded.add(real)
                 if parts.file.path not in self.traced:
@@ -806,6 +808,8 @@ class Suite:
                     break
             outcome.log += "\n".join(logs)
             outcome.clean[number] = clean
+            if self._baseline is None:
+                place.part_from_yours()
             cases = tool.read(place.path, report, "\n".join(logs))
             if self._baseline is not None and outcome.ended:
                 self._note_start(cases, time.monotonic() - started)
@@ -861,7 +865,7 @@ class Suite:
         if make:
             skip = LEFT_OUT_ALWAYS.union(*(tool.skip for tool in self.tools))
             path = self._temporary / f"copy{number}" / self.root.name
-            place = Workspace(self.root, path, self._encodings, skip)
+            place = Workspace(self.root, path, self._encodings, skip, self._since)
             if number > 1 and any(tool.seeds for tool in self.tools):
                 other = self._free.get()  # so that nobody uses it at this moment
                 try:
@@ -893,7 +897,7 @@ class Suite:
     ) -> tuple[int | None, str]:  # fmt: skip
         """The exit code, or None when it had to be stopped, and what it said."""
         self._start_servers()
-        env = {**os.environ, "CI": "1", "NO_COLOR": "1", "FORCE_COLOR": "0"}
+        env = {**environment(), "CI": "1", "NO_COLOR": "1", "FORCE_COLOR": "0"}
         for name, value in (*tool.environment().items(), *extra.items()):
             env[name] = value.replace("$OLD", env.get(name, "")).strip()
         env.pop("GITHUB_ACTIONS", None)  # some tools would print notes for its log
@@ -972,7 +976,7 @@ class Suite:
                     subprocess.Popen(
                         command, cwd=tool.directory, stdin=subprocess.DEVNULL,
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                        env={**os.environ, "TMPDIR": str(self._scratch_for(tool))},
+                        env={**environment(), "TMPDIR": str(self._scratch_for(tool))},
                         start_new_session=True,
                     )
                     for tool in self.tools
