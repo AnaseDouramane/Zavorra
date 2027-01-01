@@ -18,26 +18,26 @@ from zavorra.languages.toolchain import ANY, Case, Check, Toolchain, insert, mat
 _MACRO = re.sub(
     r"\s*\n\s*",
     "",
-    """#[allow(unused_macros)] macro_rules! __zvh{($n:expr)=>{{
-    static C: ::std::sync::atomic::AtomicUsize=::std::sync::atomic::AtomicUsize::new(0);
-    static T: ::std::sync::atomic::AtomicU64=::std::sync::atomic::AtomicU64::new(0);
-    static S: ::std::sync::Mutex<::std::vec::Vec<::std::string::String>>=
-    ::std::sync::Mutex::new(::std::vec::Vec::new());
-    let o=::std::sync::atomic::Ordering::Relaxed;
+    """#[allow(unused_macros)] macro_rules! __zvh{($n:expr)=>{{extern crate std as __zvs;
+    static C: __zvs::sync::atomic::AtomicUsize=__zvs::sync::atomic::AtomicUsize::new(0);
+    static T: __zvs::sync::atomic::AtomicU64=__zvs::sync::atomic::AtomicU64::new(0);
+    static S: __zvs::sync::Mutex<__zvs::vec::Vec<__zvs::string::String>>=
+    __zvs::sync::Mutex::new(__zvs::vec::Vec::new());
+    let o=__zvs::sync::atomic::Ordering::Relaxed;
     let c=C.fetch_add(1,o);
-    let now=||::std::time::SystemTime::now().duration_since(::std::time::UNIX_EPOCH)
+    let now=||__zvs::time::SystemTime::now().duration_since(__zvs::time::UNIX_EPOCH)
     .map_or(0,|d|d.as_micros() as u64);
     if c<100||now()>T.load(o)+1000{
     T.store(now(),o);
-    let t=::std::thread::current();let t=t.name().unwrap_or_default();
-    if let ::std::result::Result::Ok(mut s)=S.lock(){if !s.iter().any(|x|x==t){
-    s.push(::std::string::ToString::to_string(t));
-    if let ::std::option::Option::Some(d)=::std::env::var_os("ZAVORRA_HITS"){
-    let p=::std::path::Path::new(&d).join(::std::process::id().to_string());
-    if let ::std::result::Result::Ok(mut f)=::std::fs::OpenOptions::new()
+    let t=__zvs::thread::current();let t=t.name().unwrap_or_default();
+    if let __zvs::result::Result::Ok(mut s)=S.lock(){if !s.iter().any(|x|x==t){
+    s.push(__zvs::string::ToString::to_string(t));
+    if let __zvs::option::Option::Some(d)=__zvs::env::var_os("ZAVORRA_HITS"){
+    let p=__zvs::path::Path::new(&d).join(__zvs::format!("{}",__zvs::process::id()));
+    if let __zvs::result::Result::Ok(mut f)=__zvs::fs::OpenOptions::new()
     .create(true).append(true).open(p){
-    let _=::std::io::Write::write_all(&mut f,::std::format!("{}\\t{}\\t{}\\n",$n,
-    ::std::env::args().next().unwrap_or_default(),t).as_bytes());}}}}}}}} """,
+    let _=__zvs::io::Write::write_all(&mut f,__zvs::format!("{}\\t{}\\t{}\\n",$n,
+    __zvs::env::args().next().unwrap_or_default(),t).as_bytes());}}}}}}}} """,
 )
 MANY = 200  # tests to name one by one
 _RUNNING = re.compile(r"^\s+Running (?:(unittests) )?(\S+) \((\S+)\)$")
@@ -51,6 +51,7 @@ class Cargo(Toolchain):
 
     most: int = 100_000
     programs: dict[str, str] = field(default_factory=dict)  # a test program -> its unit
+    versions: dict[str, str] = field(default_factory=dict)  # of the packages
 
     def environment(self) -> dict[str, str]:
         return {
@@ -74,6 +75,7 @@ class Cargo(Toolchain):
             return {}
         for package in packages:
             folder = Path(package["manifest_path"]).parent
+            self.versions[package["name"]] = package["version"]
             for target in package["targets"]:
                 kind = "lib" if "lib" in "".join(target["kind"]) else target["kind"][0]
                 kind = "lib" if kind == "proc-macro" else kind
@@ -105,7 +107,10 @@ class Cargo(Toolchain):
             some = sorted(tests[key]) if "" not in tests[key] and len(tests[key]) <= MANY else []
             only = ["--", "--exact", *some, *rest[1:]] if some else rest
             flags = [flag for target in targets.values() for flag in target]
-            found.append([*start, "-p", key[0], *flags, *options, *only])
+            package = key[0]
+            if package in self.versions:  # it can need another version of itself
+                package += f"@{self.versions[package]}"
+            found.append([*start, "-p", package, *flags, *options, *only])
         return found
 
     def read(self, place: Path, report: Path, log: str) -> list[Case]:

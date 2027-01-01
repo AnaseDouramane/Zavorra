@@ -54,6 +54,11 @@ public final class P {{
       new java.util.concurrent.atomic.AtomicLongArray({total});
   private static final java.util.Map<String, String> TOLD =
       new java.util.concurrent.ConcurrentHashMap<String, String>();
+  private static final java.util.Map<String, Boolean> OURS =
+      new java.util.concurrent.ConcurrentHashMap<String, Boolean>();
+  private static final java.util.concurrent.atomic.AtomicLong SPENT =
+      new java.util.concurrent.atomic.AtomicLong();
+  private static final long START = System.nanoTime();
   private static java.io.FileWriter file;
 
   private P() {{}}
@@ -61,22 +66,36 @@ public final class P {{
   public static void h(int n) {{
     int count = COUNT.incrementAndGet(n);
     long now = System.nanoTime();
-    if (count > 100 && now - LAST.get(n) < 1000000L) {{
-      return;
+    if (count > 100 || count < 0) {{
+      // Who calls is slow to tell: not more than a fifth of the time goes there.
+      boolean busy = SPENT.get() > 1000000000L + (now - START) / 5;
+      if (now - LAST.get(n) < (busy ? 100000000L : 1000000L)) {{
+        return;
+      }}
     }}
     LAST.set(n, now);
     String line = n + "\\t" + test() + "\\n";
     if (TOLD.put(line, "") == null) {{
       write(line);
     }}
+    SPENT.addAndGet(System.nanoTime() - now);
+  }}
+
+  private static boolean isOurs(String name) {{
+    Boolean known = OURS.get(name);
+    if (known == null) {{
+      known = !name.matches("(java|javax|jdk|sun|com\\\\.sun|junit|org\\\\.(junit|testng|gradle)"
+          + "|org\\\\.apache\\\\.maven|worker\\\\.org|org\\\\.spockframework)\\\\..*");
+      OURS.put(name, known);
+    }}
+    return known;
   }}
 
   private static String test() {{
     StackTraceElement[] stack = new Throwable().getStackTrace();
     for (int i = stack.length - 1; i >= 0; i--) {{
       String name = stack[i].getClassName();
-      if (!name.matches("(java|javax|jdk|sun|com\\\\.sun|junit|org\\\\.(junit|testng|gradle)"
-          + "|org\\\\.apache\\\\.maven|worker\\\\.org|org\\\\.spockframework)\\\\..*")) {{
+      if (isOurs(name)) {{
         int inner = name.indexOf('$');
         return inner < 0 ? name : name.substring(0, inner);
       }}

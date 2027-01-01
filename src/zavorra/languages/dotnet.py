@@ -44,19 +44,27 @@ namespace ZvProbe
         private static readonly object Lock = new object();
         private static readonly System.Collections.Generic.HashSet<string> Told =
             new System.Collections.Generic.HashSet<string>();
+        private static readonly long Start = System.DateTime.UtcNow.Ticks;
+        private static long Spent;
         private static System.IO.StreamWriter File;
 
         internal static void H(int n)
         {{
             long now = System.DateTime.UtcNow.Ticks;
-            if (System.Threading.Interlocked.Increment(ref Count[n]) > 100
-                && now - Last[n] < System.TimeSpan.TicksPerMillisecond) return;
+            int count = System.Threading.Interlocked.Increment(ref Count[n]);
+            if (count > 100 || count < 0)
+            {{
+                // Who calls is slow to tell: not more than a fifth of the time goes there.
+                bool busy = Spent > System.TimeSpan.TicksPerSecond + (now - Start) / 5;
+                if (now - Last[n] < System.TimeSpan.TicksPerMillisecond * (busy ? 100 : 1)) return;
+            }}
             Last[n] = now;
             string folder = System.Environment.GetEnvironmentVariable("ZAVORRA_HITS");
             if (folder == null) return;
             string line = n + "\\t" + System.AppDomain.CurrentDomain.BaseDirectory + "\\t" + Test();
             lock (Lock)
             {{
+                Spent += System.DateTime.UtcNow.Ticks - now;
                 if (!Told.Add(line)) return;
                 if (File == null)
                 {{

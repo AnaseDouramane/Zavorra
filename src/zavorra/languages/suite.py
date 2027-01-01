@@ -7,6 +7,7 @@ tool of the project, with the files that differ written to a copy of it.
 from __future__ import annotations
 
 import contextlib
+import math
 import os
 import queue
 import re
@@ -18,7 +19,7 @@ import threading
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -81,6 +82,8 @@ class Suite:
         self._ends_well: dict[int, bool] = {}  # tools whose last word means something
         self._broken = ""  # what a build that fails has said
         self._timeout: float | None = None
+        self._patience = math.inf  # the same, for what has no timeout
+        self._started = time.monotonic()
         self._running: set[subprocess.Popen[bytes]] = set()
         self._stopped = False
         self._lock = threading.Lock()
@@ -95,6 +98,7 @@ class Suite:
         with ThreadPoolExecutor(2) as pool:
             try:
                 plain = pool.submit(self._first_run)
+                plain.add_done_callback(self._limit)
                 if self.jobs == 1 or any(tool.seeds for tool in self.tools):
                     plain.result()
                 traced = pool.submit(self._trace) if look else None
@@ -114,7 +118,6 @@ class Suite:
         self.also = {check.name for check in self.checks}
         self.also |= {test for test in outcome.passed if test.endswith((" > (package)", QUIET))}
         self._bad |= outcome.failed
-        self._timeout = max(MIN_TIMEOUT, 5 * seconds)
         self._good[()] |= outcome.passed
         self._baseline = Baseline(
             frozenset(outcome.passed),
@@ -132,6 +135,11 @@ class Suite:
         if look:
             self._note(self._baseline, outcome, hits)
         return self._baseline
+
+    def _limit(self, plain: Future[tuple[Outcome, float]]) -> None:
+        if not plain.cancelled() and plain.exception() is None:
+            self._timeout = max(MIN_TIMEOUT, 5 * plain.result()[1])
+            self._patience = max(self._timeout, 3 * (time.monotonic() - self._started))
 
     def prepare(self, base: Mapping[Path, str], tries: int) -> None:
         """Every run starts from nothing, so there is nothing to get ready."""
@@ -304,6 +312,8 @@ class Suite:
             if not (left := [parts for parts in left if parts.probes]):
                 break
             outcome, hits = self._trace_some(left)
+            if outcome is not None and not outcome.ended:
+                break
             if outcome is None or outcome.passed:
                 return outcome, hits
             # A file cannot have probes, for some reason that the log tells.
@@ -686,11 +696,8 @@ class Suite:
                 except OSError as error:
                     raise ZavorraError(f"could not run {command[0]}: {error}") from None
                 self._running.add(process)
-            code = None
             try:
-                code = process.wait(timeout)
-            except subprocess.TimeoutExpired:
-                pass
+                code = self._wait(process, timeout)
             finally:
                 _kill(process)  # and what it left behind
                 with self._lock:
@@ -700,6 +707,16 @@ class Suite:
         if self._stopped:
             raise ZavorraError("stopped")
         return None if code is not None and code < 0 else code, _ANSI.sub("", log)
+
+    def _wait(self, process: subprocess.Popen[bytes], timeout: float | None) -> int | None:
+        """The exit code, or None after too long. The first runs have no timeout until one ends."""
+        started = time.monotonic()
+        while True:
+            left = started + (timeout or self._patience) - time.monotonic()
+            if left <= 0:
+                return None
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                return process.wait(min(left, 2))
 
     def _start_servers(self) -> None:
         with self._lock:

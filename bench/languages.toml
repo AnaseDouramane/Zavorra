@@ -13,22 +13,35 @@ url = "https://github.com/go-chi/chi"
 test = "go test -json ./..."
 build = "go vet ./..."
 
+[cobra]
+language = "go"
+url = "https://github.com/spf13/cobra"
+test = "go test -json ./..."
+build = "go vet ./..."
+
 [express]
 language = "javascript"
 url = "https://github.com/expressjs/express"
 setup = "npm install --silent --no-audit --no-fund"
 test = "npx mocha --require test/support/env --reporter xunit --reporter-option output=$OUT test/ test/acceptance/"
 
-[dayjs]
+[commander]
 language = "javascript"
-url = "https://github.com/iamkun/dayjs"
-setup = "npm install --silent --no-audit --no-fund --legacy-peer-deps"
-test = "TZ=Pacific/Auckland npx jest --json --outputFile=$OUT --coverage=false"
+url = "https://github.com/tj/commander.js"
+setup = "npm install --silent --no-audit --no-fund"
+test = "if grep -q jest package.json; then npx jest --json --outputFile=$OUT; else node --test --test-reporter=junit --test-reporter-destination=$OUT; fi"
 
 [zustand]
 language = "typescript"
 url = "https://github.com/pmndrs/zustand"
 setup = "pnpm install --silent --frozen-lockfile"
+test = "npx vitest run --reporter=junit --outputFile=$OUT"
+build = "npx tsc --noEmit"
+
+[immer]
+language = "typescript"
+url = "https://github.com/immerjs/immer"
+setup = "yarn install --silent --frozen-lockfile || npm install --silent --no-audit --no-fund --legacy-peer-deps"
 test = "npx vitest run --reporter=junit --outputFile=$OUT"
 build = "npx tsc --noEmit"
 
@@ -86,14 +99,21 @@ build = "mvn -B -q test-compile -Drat.skip"
 language = "csharp"
 url = "https://github.com/FluentValidation/FluentValidation"
 setup = "if [ -e global.json ]; then git update-index --skip-worktree global.json; rm global.json; fi; dotnet restore"
-test = "dotnet test -p:EnableSourceControlManagerQueries=false --logger 'trx;LogFileName=$OUT'"
+test = "dotnet test -f net8.0 -p:EnableSourceControlManagerQueries=false --logger 'trx;LogFileName=$OUT'"
 build = "dotnet build -p:EnableSourceControlManagerQueries=false"
 
-[Humanizer]
+[markdig]
 language = "csharp"
-url = "https://github.com/Humanizr/Humanizer"
+url = "https://github.com/xoofx/markdig"
+setup = "if [ -e global.json ]; then git update-index --skip-worktree global.json; rm global.json; fi; dotnet restore src"
+test = "cd src && dotnet test -f net8.0 -p:EnableSourceControlManagerQueries=false --logger 'trx;LogFileName=$OUT'"
+build = "cd src && dotnet build -p:EnableSourceControlManagerQueries=false"
+
+[CsvHelper]
+language = "csharp"
+url = "https://github.com/JoshClose/CsvHelper"
 setup = "if [ -e global.json ]; then git update-index --skip-worktree global.json; rm global.json; fi; dotnet restore"
-test = "dotnet test -p:EnableSourceControlManagerQueries=false --logger 'trx;LogFileName=$OUT'"
+test = "dotnet test -f net8.0 -p:EnableSourceControlManagerQueries=false --logger 'trx;LogFileName=$OUT'"
 build = "dotnet build -p:EnableSourceControlManagerQueries=false"
 
 [monolog]
@@ -126,8 +146,8 @@ url = "https://github.com/rack/rack"
 setup = "bundle config set --local path ~/.cache/zavorra-bench/gems && bundle install --quiet"
 test = "bundle exec ruby -Ilib -Itest -e 'Dir[%q(./test/spec_*.rb)].sort.each { |f| require f }' -- -v"
 
-[rake]
+[grape]
 language = "ruby"
-url = "https://github.com/ruby/rake"
+url = "https://github.com/ruby-grape/grape"
 setup = "bundle config set --local path ~/.cache/zavorra-bench/gems && bundle install --quiet"
-test = "bundle exec ruby -Ilib -Itest -e 'Dir[%q(./test/test_*.rb)].sort.each { |f| require f }' -- -v"
+test = "bundle exec rspec --format json --out $OUT"
