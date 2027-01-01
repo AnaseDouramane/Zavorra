@@ -180,6 +180,8 @@ def _judge(options: argparse.Namespace, args: list[str]) -> Result:
     clock = _Clock(options.minutes)
     directory = Path.cwd()
     change = read_change(directory, options.base)
+    if change.generated:
+        _say(f"zavorra: not judged, since a program writes them: {some(change.generated)}")
     judging = judges(
         change, directory, python=options.python, args=args, jobs=max(1, options.jobs),
         examples=not options.no_examples, only=options.only or [], command=options.test, say=_say,
