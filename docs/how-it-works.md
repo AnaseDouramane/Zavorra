@@ -71,10 +71,27 @@ does, Zavorra starts a new process instead. The last run never uses forks.
 Taking a line out can make a loop endless. Each test has a limit of its own, taken from how
 long it needed before, so that such a try costs little; on Linux there is one on memory too.
 
+## Other languages
+
+Steps 1 to 8 and 11 are the same for every language. In place of Python's own tools:
+
+- **Pieces** come from [tree-sitter](https://tree-sitter.github.io/), with one short description
+  for each language: what its statements, functions, branches and `try` are called.
+- **Which test runs which lines**: one run has a small call before each statement that was added,
+  which writes down that it ran, and in which test. Zavorra puts it into the syntax tree, so
+  there is no coverage tool to install.
+- **The tests run in copies** of the project, in the temporary folder, with the project's own
+  tool. Only those that reach a piece run, and the ones that have just failed go first.
+- **The compiler counts as a test**: `tsc`, `go vet`, `cargo check`, the build in Java and C#. If
+  it has errors before anything is taken out, only new ones count.
+- **Names**: where no compiler looks for them (Python, JavaScript, PHP, Ruby), Zavorra does. A
+  function that untested code of the project calls stays, and so does a variable that
+  something still reads.
+
 ## Your files are not touched
 
-A version of the code without some lines never exists on disk. Zavorra hooks into Python's
+With Python, a version of the code without some lines never exists on disk. Zavorra hooks into Python's
 import system in the test process and hands it the other source when a changed file is
 imported. So several versions are tested at the same time in one folder, an editable
-install needs nothing special, and stopping Zavorra halfway leaves nothing behind. Only
-`--apply` writes, at the end.
+install needs nothing special, and stopping Zavorra halfway leaves nothing behind. With other
+languages all of this happens in the copies. Only `--apply` writes, at the end.

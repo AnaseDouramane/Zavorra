@@ -717,3 +717,29 @@ def test_each_suffix_has_its_language():
         "Ruby", "C", "C++", "C++", "C++",
     ]  # fmt: skip
     assert language_of("a.py") is None
+
+
+def test_no_blank_line_is_left_over(project):
+    project.write("a.go", "package a\n")
+    project.commit()
+    project.write(
+        "a.go",
+        "package a\n\nfunc f(x int) int {\n\tif x > 0 {\n\n\t\tx++\n\n\t\tx--\n\n\t}\n\n"
+        "\treturn x\n}\n"
+        "\n\nfunc g() {}\n\n\nfunc h() {}\n",
+    )
+    change = read_change(project.root, "HEAD")
+    (judge,) = judges(
+        change, project.root, python=None, args=[], jobs=1, examples=False, only=[], command=None,
+        say=print,
+    )  # fmt: skip
+    (parts,) = judge.files
+    found = {
+        (piece.kind, parts.file.lines[piece.start - 1].strip()): piece
+        for top in parts.statements
+        for piece in top.walk()
+    }
+    gone = [found["if", "if x > 0 {"], found["delete", "x++"], found["delete", "func g() {}"]]
+    assert parts.render(gone) == (
+        "package a\n\nfunc f(x int) int {\n\tx--\n\n\treturn x\n}\n\n\nfunc h() {}\n"
+    )

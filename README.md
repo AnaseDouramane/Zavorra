@@ -12,6 +12,9 @@ one who has to read it.
 Zavorra (Italian for *ballast*) takes each piece of your change out, runs the tests, and
 tells you what nobody missed. No model, no score, no opinion: only your own tests.
 
+It works with **Python, JavaScript, TypeScript, Java, C#, Go, Rust, PHP and Ruby**, and with C
+and C++ when you say how to run the tests.
+
 ![A change of 23 lines of code, 17 of them struck through](https://raw.githubusercontent.com/AnaseDouramane/Zavorra/main/docs/images/demo.png)
 
 ```bash
@@ -45,7 +48,7 @@ Each is code you do not need, or a test you do not have.
 ```
 
 It judges your uncommitted changes, or else your branch. Your files are not touched unless
-you ask. Python 3.12 or later, with pytest and git; nothing else to install.
+you ask. Zavorra itself needs git and Python 3.12 or later, whatever your project is written in.
 
 ```bash
 zavorra --base main       # everything since main
@@ -53,13 +56,34 @@ zavorra --apply           # take the lines out, and check with the tests
 zavorra --undo            # put them back
 zavorra --diff            # the same, as a patch
 zavorra --minutes 5       # stop after five minutes, with what was found until then
-zavorra -- tests/unit     # arguments after -- go to pytest
+zavorra -- tests/unit     # arguments after -- go to your test tool
 ```
+
+## Languages
+
+There is nothing to set up: Zavorra looks for the test tool that the project already uses.
+
+| | Tests | Must go well, too |
+| --- | --- | --- |
+| Python | pytest | |
+| JavaScript, TypeScript | Vitest, Jest, Mocha, `node --test`, `bun test` | `tsc` |
+| Java | Maven, Gradle | the build |
+| C# | `dotnet test` | the build |
+| Go | `go test` | `go vet` |
+| Rust | `cargo test` | `cargo check` |
+| PHP | PHPUnit, Pest | PHPStan, if you use it |
+| Ruby | RSpec, Minitest | |
+| C, C++, or another tool | `zavorra --test 'make check'` | |
+
+Every language has the same search and the same guarantee: what you see has passed all your
+tests, with the lines gone. Only for Python, Zavorra also says what each line did, as below.
+When a change has more than one language, each is judged with its own tests.
 
 ## It helps you decide
 
-"No test needs it" has more than one reason, and you would not treat them alike. So for each
-piece Zavorra also looks at:
+"No test needs it" has more than one reason, and you would not treat them alike. In every
+language Zavorra tells apart what no test runs, what runs without mattering, and what nothing
+uses. In Python it also looks at:
 
 - **What it did in the tests.** They run with it and without it, and all that the function did
   is compared: what it returned or raised, how it left its arguments, what it printed, logged
@@ -158,13 +182,12 @@ ready, not for every save. Files that no test imports are named, not judged.
 
 - **Coverage** says which lines run. Most of what Zavorra finds did run: nothing checked
   what it did.
-- **Mutation testing** (mutmut, cosmic-ray) changes each line to grade your tests, on its own.
+- **Mutation testing** (mutmut, Stryker, PIT) changes each line to grade your tests, on its own.
   Zavorra takes out as much as it can at once, to shrink your change.
-- **Dead code finders** (vulture) see names nobody refers to, in the whole project and in a
+- **Dead code finders** (vulture, knip) see names nobody refers to, in the whole project and in a
   second. They do not see a check that never matters.
-- **[slopcut](https://pypi.org/project/slopcut/)** has the same aim, for any language. It takes
-  back whole edits of an agent's session. Zavorra goes down to a single statement, needs no
-  session, and says what each piece did, but only for Python with pytest.
+- **[slopcut](https://pypi.org/project/slopcut/)** has the same aim. It takes back whole edits
+  of an agent's session. Zavorra goes down to a single statement, and needs no session.
 - **Asking an agent to simplify** gives you another opinion to review.
 
 If it is wrong about one of your lines,

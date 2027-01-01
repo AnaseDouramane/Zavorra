@@ -104,6 +104,7 @@ class CodePieces:
                 for n in range(first, last + 1):
                     dedent[n] = dedent.get(n, 0) + columns
         result: list[str] = []
+        kept: list[int] = []
         for n, line in enumerate(self.file.lines, 1):
             line = changed.get(n, line)
             if n in gone:
@@ -114,10 +115,33 @@ class CodePieces:
             if columns and n not in self._strings:
                 line = line[min(columns, len(line) - len(line.lstrip())) :]
             result.append(line)
+            kept.append(n)
+        if not blank:
+            spare = self._spare(result, kept)
+            result = [line for index, line in enumerate(result) if index not in spare]
         source = "\n".join(result)
         if not blank and _errors(self.language.parse(source, self._suffix)) > self._errors:
             return None
         return source
+
+    def _spare(self, lines: list[str], numbers: list[int]) -> set[int]:
+        """The blank lines that are now at the edge of a block, or next to others."""
+        spare: set[int] = set()
+        before = -1  # the last line that is not blank
+        for index, line in enumerate(lines):
+            if not line.strip():
+                continue
+            between = range(before + 1, index)
+            if before >= 0 and between and index - before != numbers[index] - numbers[before]:
+                gaps = [0]  # how long each was before they met
+                for n in between:
+                    gaps += [1] if numbers[n] != numbers[n - 1] + 1 else [gaps.pop() + 1]
+                edge = _indentation(lines[before]) != _indentation(line)
+                extra = len(between) - (0 if edge else max(gaps))
+                new = [n for n in between if numbers[n] in self.file.added]
+                spare.update(new[: max(0, extra)])
+            before = index
+        return spare
 
     def can_read(self, source: str) -> bool:
         """Whether it is still code in this language, as far as the grammar tells."""

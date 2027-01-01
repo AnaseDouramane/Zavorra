@@ -532,6 +532,59 @@ SAMPLES = {
         ["bundle config set --local path gems", "bundle install --quiet"],
         linux=True,
     ),
+    "minitest": Sample(
+        ["ruby"],
+        {
+            "Rakefile": "",
+            "test/shared.rb": """
+                module Shared
+                  def test_refuses
+                    assert_raises(ArgumentError) { Cart.new.total([-1]) }
+                  end
+                end
+            """,
+            "test/cart_test.rb": """
+                require 'minitest/autorun'
+                require_relative '../lib/cart'
+                require_relative 'shared'
+
+                class CartTest < Minitest::Test
+                  include Shared
+
+                  def test_adds
+                    assert_equal 3, Cart.new.total([1, 2])
+                  end
+                end
+
+                describe Cart do
+                  it 'has nothing' do
+                    _(Cart.new.total([])).must_equal 0
+                  end
+                end
+            """,
+        },
+        "lib/cart.rb",
+        "class Cart\nend\n",
+        """
+            class Cart
+              LIMIT = 100 # -
+
+              def total(prices)
+                return 0 if prices.nil? # -
+
+                raise ArgumentError, 'negative' if prices.any?(&:negative?)
+
+                prices.sum
+              rescue TypeError # -
+                0 # -
+              end
+
+              def empty? # -
+                true # -
+              end # -
+            end
+        """,
+    ),
     "make": Sample(
         ["make", "cc"],
         {
@@ -593,7 +646,8 @@ def _squeeze(text: str) -> list[str]:
 @pytest.mark.parametrize("name", SAMPLES)
 def test_only_the_lines_with_a_mark_go(name, project, capfd):
     sample = SAMPLES[name]
-    if any(shutil.which(program) is None for program in sample.programs):
+    missing = any(shutil.which(program) is None for program in sample.programs)
+    if missing and "ZAVORRA_ALL" not in os.environ:
         pytest.skip(f"needs {' and '.join(sample.programs)}")
     if sample.linux and sys.platform != "linux":
         pytest.skip("it takes long, and Linux tries it")

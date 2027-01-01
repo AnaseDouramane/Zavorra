@@ -14,7 +14,6 @@ anything real, run Zavorra in a container.
 
 - Only added code is judged. A line you changed is not, nor an argument added to a call
   that was already there.
-- Python 3.12 or later, pytest and git only.
 - It runs the whole suite at least twice, three times with `--apply`, and parts of it many
   times: about once for each new line that has to stay, when each has its own test. With a slow
   suite, choose the tests that matter: `zavorra -- tests/unit`, or give it a limit:
@@ -53,3 +52,31 @@ anything real, run Zavorra in a container.
 - Forks need Linux or macOS. On Windows every try is a new process, which is slower.
 - A name that is taken out stays in `__all__`, and in files of yours that no test imports.
 - An import that only a removed line used can stay behind: `ruff check --fix` takes it out.
+
+## Languages other than Python
+
+The search, the last run of every test and `--apply` are the same. What is different:
+
+- **Zavorra does not say what a line did**, by value, nor a call in which it would matter. It
+  says that no test runs it, that tests run it and pass without it, or that nothing uses it.
+- **Each try starts the test tool again**, in a copy of the project. That is quick with Go, Rust,
+  Ruby, PHP and JavaScript, where a try takes about a second, and slow with Maven, Gradle and
+  `dotnet test`, where it takes from 3 to 10. Use `--minutes` there.
+- **The copies need space**: one for each job and one more, in the temporary folder.
+  `node_modules` and `vendor` are not copied but linked, and `target` is copied with Rust.
+  A test that needs a file that git ignores finds it there; one that needs the real path of the
+  project, or a port that only one can use, can fail. Then Zavorra keeps lines that could go.
+- **How well it knows which tests reach a line** is not the same: by test in Go, Rust and Ruby,
+  by test class in Java, C# and PHP, by test file in JavaScript and TypeScript. This changes how
+  long it takes, not what it finds.
+- **With `--test COMMAND`** it knows only whether the command fails. It runs for every try, and
+  nothing tells whether tests run a line.
+- **Names.** In Python, JavaScript, PHP and Ruby a missing function is an error only when the
+  line that calls it runs. So a new function, class or method stays as long as something else
+  in the project says its name, tests aside, also when that is another thing with the same name.
+  A name put together at run time (`send("find_#{name}")`, `$this->$name()`) is not seen.
+- **Other systems.** Code for another system or with a feature that is off (`#if`, `#[cfg]`,
+  `//go:build`) is not judged.
+- **JavaScript that is built first.** When the tests load `dist/`, the lines in `src/` change
+  nothing: Zavorra notices that no test looks at the file, and does not judge it.
+- **Generated files**, and minified ones, are not judged.

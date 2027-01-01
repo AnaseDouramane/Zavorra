@@ -9,7 +9,10 @@ authors = [
     { name = "Anase Douramane", email = "267314763+AnaseDouramane@users.noreply.github.com" },
 ]
 requires-python = ">=3.12"
-keywords = ["pytest", "testing", "code-review", "delta-debugging", "coding-agents", "ai"]
+keywords = [
+    "testing", "code-review", "delta-debugging", "coding-agents", "ai", "pytest", "javascript",
+    "typescript", "java", "csharp", "golang", "rust", "php", "ruby",
+]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",

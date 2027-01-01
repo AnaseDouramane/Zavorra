@@ -20,4 +20,8 @@ uv run mypy
 uv run pytest -n auto
 ```
 
+The tests of the other languages are in `tests/test_languages.py`, and those whose tools are not
+installed are skipped. `tests/test_code.py` needs none of them. To add a language, describe its
+syntax in `src/zavorra/languages/grammar.py`, and its test tool in a file next to it.
+
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/).

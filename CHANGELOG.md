@@ -12,9 +12,11 @@ version can change behaviour or options.
 First version.
 
 - `zavorra` lists the pieces of a change that every test passes without, down to a single
-  statement, and checks the result in a normal run of pytest.
-- For each one it says what it did in the tests, whether anything uses it, and a call in which
-  it would matter.
+  statement, and checks the result in a normal run of your tests.
+- It works with Python, JavaScript, TypeScript, Java, C#, Go, Rust, PHP and Ruby, with the test
+  tool that the project uses, and with any other through `--test COMMAND`.
+- For each one it says whether tests run it and whether anything uses it. In Python it also says
+  what it did in the tests, and shows a call in which it would matter.
 - `--apply` takes the lines out and `--undo` puts them back.
 - `--diff` and `--json` are for other programs, and `--fail-over` is for CI. On GitHub Actions
   the findings are notes on the pull request.
