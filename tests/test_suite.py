@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from zavorra.languages import suite as module
-from zavorra.languages.suite import Suite
+from zavorra.languages.suite import Outcome, Suite
 from zavorra.languages.tools import Command
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="needs processes as on Unix")
@@ -61,3 +61,16 @@ def test_nothing_stays_in_the_temporary_folder(suite):
     assert not Path(log.strip()).exists()
     suite.close()
     assert not suite._scratch.exists()
+
+
+def outcome(*passed: str) -> Outcome:
+    return Outcome(passed=set(passed), units={test: (0, test) for test in passed})
+
+
+def test_tests_that_one_run_has_not_seen_are_looked_for(suite, monkeypatch):
+    traced = iter([outcome("a", "c"), outcome("a", "b", "c")])
+    monkeypatch.setattr(suite, "_first_run", lambda: (outcome("a", "b"), 1.0))
+    monkeypatch.setattr(suite, "_trace", lambda: (next(traced), []))
+    monkeypatch.setattr(suite, "_tests_again", lambda: outcome("a", "b", "c"))
+    assert suite.baseline().passed == {"a", "b", "c"}
+    assert next(traced, None) is None

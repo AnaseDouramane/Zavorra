@@ -118,6 +118,17 @@ class Suite:
             except BaseException:
                 self.stop()
                 raise
+        if again is not None:
+            # When a test brings all of them down, such as by a port that the other run has,
+            # nothing says that there are more.
+            if self._missing(outcome, again) and (third := self._tests_again()):
+                self._add_missing(outcome, third)
+            if self._missing(again, outcome):
+                second, more = self._trace()
+                if second and len(self._missing(second, outcome)) < len(
+                    self._missing(again, outcome)
+                ):
+                    again, hits = second, more
         if not outcome.passed - {check.name for check in self.checks}:
             tail = self._broken or _end(outcome.log)
             raise ZavorraError(
@@ -148,6 +159,20 @@ class Suite:
         if look:
             self._note(self._baseline, outcome, hits)
         return self._baseline
+
+    def _missing(self, outcome: Outcome, other: Outcome) -> set[tuple[int, str]]:
+        """Units that are only in the other, where they pass."""
+        passed = other.passed - {check.name for check in self.checks}
+        return {other.units[test] for test in passed} - set(outcome.units.values())
+
+    def _add_missing(self, outcome: Outcome, other: Outcome) -> None:
+        there = set(outcome.units.values())
+        new = {test for test, unit in other.units.items() if unit not in there}
+        outcome.units |= {test: other.units[test] for test in new}
+        outcome.times |= {test: other.times[test] for test in new if test in other.times}
+        outcome.passed |= new & other.passed
+        outcome.failed |= new & other.failed
+        outcome.skipped |= new & other.skipped
 
     def _limit(self, plain: Future[tuple[Outcome, float]]) -> None:
         if not plain.cancelled() and plain.exception() is None:
@@ -285,6 +310,7 @@ class Suite:
                 again = self._tests(place, units, False, {})
                 outcome.passed |= failed & again.passed
                 outcome.failed -= again.passed
+                self._add_missing(outcome, again)
             for number, tool in enumerate(self.tools):
                 if tool.selects and not self._selects(place, number, outcome):
                     tool.selects = False
