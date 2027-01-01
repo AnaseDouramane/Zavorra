@@ -229,6 +229,9 @@ class Maven(JavaTool):
         )
         return [[*command, *fail, *self.args, "test"]]
 
+    def ending(self, seconds: int) -> list[str]:
+        return [f"-Dsurefire.timeout={seconds}"]
+
     def read(self, place: Path, report: Path, log: str) -> list[Case]:
         cases = super().read(place, report, log)
         self.offline = self.offline or bool(cases)

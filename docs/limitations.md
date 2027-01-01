@@ -64,6 +64,7 @@ The search, the last run of every test and `--apply` are the same. What is diffe
   `dotnet test`, where it takes from 3 to 10. Use `--minutes` there.
 - **The copies need space**: one for each job and one more, in the temporary folder.
   `node_modules` and `vendor` are not copied but linked, and `target` is copied with Rust.
+  Java does not ask where temporary files go: what its tests leave there, stays there.
   A test that needs a file that git ignores finds it there; one that needs the real path of the
   project, or a port that only one can use, can fail. Then Zavorra keeps lines that could go.
 - **How well it knows which tests reach a line** is not the same: by test in Go, Rust and Ruby,

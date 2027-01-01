@@ -81,7 +81,9 @@ Steps 1 to 8 and 11 are the same for every language. In place of Python's own to
   which writes down that it ran, and in which test. Zavorra puts it into the syntax tree, so
   there is no coverage tool to install.
 - **The tests run in copies** of the project, in the temporary folder, with the project's own
-  tool. Only those that reach a piece run, and the ones that have just failed go first.
+  tool. Only those that reach a piece run, and the ones that have just failed go first. They
+  have a limit on time and, on Linux, on memory, both taken from what they needed before; and a
+  temporary folder of their own, so that tests that are stopped halfway leave nothing in yours.
 - **The compiler counts as a test**: `tsc`, `go vet`, `cargo check`, the build in Java and C#. If
   it has errors before anything is taken out, only new ones count. A try builds no more than it
   needs: with Maven what has changed, in C# the projects with tests, for one version of .NET and

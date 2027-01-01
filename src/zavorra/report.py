@@ -5,7 +5,7 @@ from __future__ import annotations
 import difflib
 import json
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -111,8 +111,8 @@ def summarize(
         for piece in sorted(mine, key=lambda p: (p.start, -p.end, p.kind != "delete")):
             lines = (piece.deleted & parts.judged) - seen
             seen |= lines
-            if lines:
-                findings.append(_finding(piece, len(lines), search, effects.get(piece)))
+            for start, end, count in _places(piece, lines):
+                findings.append(_finding(piece, start, end, count, search, effects.get(piece)))
         unneeded += len(seen)
     judged = sum(len(parts.judged) for parts in files)
     encodings = {parts.file.name: parts.file.encoding for parts in files}
@@ -124,7 +124,30 @@ def summarize(
     )  # fmt: skip
 
 
-def _finding(piece: Piece, lines: int, search: Search, effect: Effect | None) -> Finding:
+def _places(piece: Piece, lines: Set[int]) -> list[tuple[int, int, int]]:
+    """First line, last line and lines to count of each part of a piece."""
+    if not lines:
+        return []
+    beyond = sorted(n for n in lines if n > piece.end)
+    if piece.kind != "delete" or not beyond:
+        # Around the body of an `if` only its first line goes, unless there is an `else`.
+        only = piece.kind == "if" and len(lines) == 1
+        return [(piece.start, piece.start if only else piece.end, len(lines))]
+    # A variable, and further down all that uses it.
+    places = [(piece.start, piece.end, len(lines) - len(beyond))]
+    for line in beyond:
+        start, end, count = places[-1]
+        between = range(end + 1, line)
+        if all(n in piece.deleted or not piece.file.lines[n - 1].strip() for n in between):
+            places[-1] = start, line, count + 1
+        else:
+            places.append((line, line, 1))
+    return [place for place in places if place[2]]
+
+
+def _finding(
+    piece: Piece, start: int, end: int, lines: int, search: Search, effect: Effect | None
+) -> Finding:
     effect = effect or Effect(NEVER if search.never_ran(piece) else UNKNOWN)
     if piece.kind == "delete" or (piece.kind == "try" and search.never_ran(piece)):
         reason = NEVER_RUNS if search.never_ran(piece) else UNNOTICED if piece.scope else NOT_NEEDED
@@ -141,16 +164,12 @@ def _finding(piece: Piece, lines: int, search: Search, effect: Effect | None) ->
         reason += ", once the others are gone"
     if effect.tried >= MANY and effect.example is None:
         reason += f", nor in {effect.tried} other calls"
-    start = min(n for n in piece.deleted if n >= piece.start)
-    code = piece.file.lines[start - 1].strip()
-    # Around the body of an `if` only its first line goes, unless there is an `else`.
-    end = start if piece.kind == "if" and lines == 1 else piece.end
     return Finding(
         piece.file.name,
-        piece.start,
+        start,
         end,
         lines,
-        code,
+        piece.file.lines[min(n for n in piece.deleted if n >= start) - 1].strip(),
         piece.kind,
         reason,
         effect.kind,

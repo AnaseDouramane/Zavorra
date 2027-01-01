@@ -84,7 +84,7 @@ def passing(tree: Path, spec: dict[str, str]) -> set[str]:
             for case in root.iter():
                 if case.tag.endswith("}UnitTestResult") and case.get("outcome") == "Passed":
                     found.add(str(case.get("testName")))
-        else:
+        elif text.strip():
             told = json.loads(text)
             for file in told.get("testResults", ()):
                 for case in file["assertionResults"]:

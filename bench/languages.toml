@@ -56,7 +56,9 @@ build = "npx tsc --noEmit"
 language = "typescript"
 url = "https://github.com/honojs/hono"
 setup = "bun install --silent --frozen-lockfile || npm install --silent --no-audit --no-fund"
-test = "npx vitest run --project main --reporter=junit --outputFile=$OUT"
+test = """
+npx vitest run --project main --reporter=junit --outputFile=$OUT ||
+{ test ! -s $OUT && npx vitest run --reporter=junit --outputFile=$OUT; }"""
 build = "npx tsc --noEmit"
 
 [fd]

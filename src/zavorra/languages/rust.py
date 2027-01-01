@@ -51,6 +51,7 @@ class Cargo(Toolchain):
 
     most: int = 100_000
     compiles: bool = True
+    starts: str = r"^\s+(Running|Doc-tests) "
     programs: dict[str, str] = field(default_factory=dict)  # a test program -> its unit
     versions: dict[str, str] = field(default_factory=dict)  # of the packages
 

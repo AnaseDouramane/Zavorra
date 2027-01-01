@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
+import sys
 import tempfile
 from collections.abc import Mapping, Set
 from pathlib import Path
@@ -23,6 +24,13 @@ def temporary(root: Path) -> Path:
             if parent.stat().st_dev == device:
                 return Path(tempfile.mkdtemp(prefix="zavorra-", dir=parent)).resolve()
     return Path(tempfile.mkdtemp(prefix="zavorra-")).resolve()
+
+
+def scratch() -> Path:
+    """A folder for what the tests write. Its name is short: it can be part of a socket's."""
+    short = Path("/tmp")
+    parent = short if sys.platform == "darwin" and short.is_dir() else Path(tempfile.gettempdir())
+    return Path(tempfile.mkdtemp(prefix="zv", dir=parent))
 
 
 class Workspace:

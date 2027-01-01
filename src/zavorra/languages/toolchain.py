@@ -61,6 +61,7 @@ class Toolchain:
     most: int = 200  # units to name one by one: with more, everything runs
     knows_tests: bool = True  # and not only whether all of them pass
     compiles: bool = False  # running the tests builds them, which can take any time
+    starts: str = ""  # what it says when it has built the tests and they run
     relaxed: tuple[str, ...] = ()  # to add to what builds the probes: no linter likes them
     seeds: tuple[str, ...] = ()  # what it builds is slow to do again: take it from another copy
 
@@ -93,6 +94,13 @@ class Toolchain:
     ) -> list[list[str]]:
         """What to run. After one that fails the others run only without `stop`."""
         raise NotImplementedError
+
+    def ending(self, seconds: int) -> list[str]:
+        """What to add to a command, so that tests that go on for longer are stopped.
+
+        For a tool that builds them first: nobody else knows when they start.
+        """
+        return []
 
     def quickly(self, place: Path, command: Sequence[str]) -> list[str]:
         """One of `commands`, or a check, for no more than most tries need.

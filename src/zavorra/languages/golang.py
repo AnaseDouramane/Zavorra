@@ -171,6 +171,10 @@ class GoTool(Toolchain):
         fail = ["-failfast"] if stop else []
         return [["go", "test", "-json", "-count=1", f"-p={workers}", *fail, *flags, *where]]
 
+    def ending(self, seconds: int) -> list[str]:
+        mine = any(re.match(r"--?(timeout|args)\b", arg) for arg in self.args)
+        return [] if mine else [f"-timeout={seconds}s"]
+
     def read(self, place: Path, report: Path, log: str) -> list[Case]:
         cases = []
         for line in log.splitlines():

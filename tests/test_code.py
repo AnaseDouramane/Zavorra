@@ -17,6 +17,7 @@ from zavorra.judge import judges
 from zavorra.languages import toolchain
 from zavorra.languages.grammar import language_of
 from zavorra.languages.suite import _told
+from zavorra.report import _places
 from zavorra.runner import Baseline
 from zavorra.search import Search
 
@@ -847,3 +848,37 @@ def test_code_for_another_system_stays(project, name):
     left = shrink(project)[name]
     assert left.count("stay") == before.count("stay")
     assert "spare" not in left
+
+
+def test_every_part_of_a_piece_is_shown(project):
+    """In Go a variable goes with all that uses it, and there can be something between them."""
+    project.write("go.mod", "module a\n")
+    project.write("a.go", "package a\n")
+    project.commit()
+    project.write("a.go", """
+        package a
+
+        func f(s string) string {
+        \tfound := false
+        \tfor range s {
+        \t\tfound = true
+        \t}
+
+        \tprintln(s)
+        \tif !found {
+        \t\treturn s
+        \t}
+        \treturn ""
+        }
+    """)  # fmt: skip
+    change = read_change(project.root, "HEAD")
+    (judge,) = judges(
+        change, project.root, python="python", args=[], jobs=1, examples=False, only=[],
+        command=None, say=print,
+    )  # fmt: skip
+    (parts,) = judge.files
+    pieces = [piece for top in parts.statements for piece in top.walk() if piece.start == 4]
+    variable = max(pieces, key=lambda piece: len(piece.deleted))
+    assert _places(variable, variable.deleted & parts.judged) == [(4, 6, 3), (10, 11, 2)]
+    alone = min(pieces, key=lambda piece: len(piece.deleted))
+    assert _places(alone, alone.deleted & parts.judged) == [(4, 4, 1)]

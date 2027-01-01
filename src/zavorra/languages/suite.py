@@ -7,6 +7,7 @@ tool of the project, with the files that differ written to a copy of it.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import math
 import os
 import queue
@@ -28,10 +29,11 @@ from zavorra.languages.code import CodePieces
 from zavorra.languages.lessons import Lessons
 from zavorra.languages.live import Live
 from zavorra.languages.toolchain import QUIET, Case, Check, Toolchain
-from zavorra.languages.workspace import Workspace, temporary
+from zavorra.languages.workspace import Workspace, scratch, temporary
 from zavorra.runner import SEED, Baseline
 
 MIN_TIMEOUT = 60.0
+MORE_MEMORY = 2**30  # bytes, above twice what the tests need with nothing gone
 MIN_ALONE = 15.0  # the same, for some tests that are there to run
 FAST = 5.0  # seconds for all the tests, to run some of them again and again
 LIKELY = 5  # tests to run before the others, since they have just failed
@@ -88,12 +90,15 @@ class Suite:
         self._lessons = Lessons(self.root, self._originals)
         self._broken = ""  # what a build that fails has said
         self._timeout: float | None = None
+        self._memory = 0  # bytes that the tests need
         self._patience = math.inf  # the same, for what has no timeout
         self._started = time.monotonic()
         self._running: set[subprocess.Popen[bytes]] = set()
         self._stopped = False
         self._lock = threading.Lock()
         self._temporary = temporary(root)
+        self._scratch = scratch()
+        self._scratches = itertools.count()
         self._free: queue.SimpleQueue[Workspace] = queue.SimpleQueue()
         self._made = 0
 
@@ -245,6 +250,7 @@ class Suite:
         for live in self._live.values():
             live.close()
         shutil.rmtree(self._temporary, ignore_errors=True)
+        shutil.rmtree(self._scratch, ignore_errors=True)
 
     def sees(self, files: Sequence[CodePieces]) -> list[CodePieces]:
         """The files that something looks at: with nonsense in them, something has to fail."""
@@ -599,14 +605,17 @@ class Suite:
         start = max(0.0, base.seconds - known) if known else 0.0
         return start, 0.0 if known else base.seconds / max(1, len(base.passed))
 
-    def _time_of(self, number: int, units: Iterable[str]) -> float:
-        """Seconds that all the tests in `units` take, more or less."""
+    def _time_for(self, number: int, units: Iterable[str]) -> float:
+        """Seconds after which all the tests in `units` have had more than enough."""
         if self._baseline is None:
             return math.inf
-        (start, each), inside = self._costs(), set(units)
-        times = self._baseline.times
-        mine = [test for test, (n, unit) in self._where.items() if n == number and unit in inside]
-        return start + sum(times.get(test, each) for test in mine)
+        times, inside = self._baseline.times, set(units)
+        tests = {test: unit for test, (n, unit) in self._where.items() if n == number}
+        if not any(times.get(test) for test in tests):  # this tool does not tell
+            return max(MIN_ALONE, 2 * self._baseline.seconds)
+        mine = [test for test, unit in tests.items() if unit in inside]
+        start = 0.0 if self.tools[number].compiles else self._costs()[0]
+        return max(MIN_ALONE, 6 * (start + sum(times.get(test, 0.0) for test in mine)))
 
     def _is_first(self, check: Check) -> bool:
         """Whether to run it before the tests: they need it, or it is much faster."""
@@ -686,16 +695,22 @@ class Suite:
             workers = os.cpu_count() or 1
             if self._baseline is not None:
                 workers = max(1, workers // self.jobs)
-            timeout = self._timeout
-            if some is not None and timeout and not tool.compiles:
-                timeout = min(timeout, max(MIN_ALONE, 6 * self._time_of(number, some)))
+            timeout, ending = self._timeout, list[str]()
+            tests_end: float | None = None
+            if some is not None and timeout:
+                tests_end = self._time_for(number, some)
+                if tool.compiles:
+                    ending = tool.ending(math.ceil(tests_end))
+                else:
+                    timeout = min(timeout, tests_end)
             clean, logs = True, []
             report = work / "report"
             tool.before(place.path)
             for command in tool.commands(place.path, report, some, stop, workers):
                 if quick:
                     command = tool.quickly(place.path, command)
-                code, log = self._execute(command, tool, place.path, extra, timeout)
+                command = [*command, *ending]
+                code, log = self._execute(command, tool, place.path, extra, timeout, tests_end)
                 logs.append(log)
                 clean = clean and code == 0
                 outcome.ended = outcome.ended and code is not None
@@ -718,6 +733,7 @@ class Suite:
         for here in (str(place), os.path.realpath(place), place.as_posix()):
             test = test.replace(f"{here}{os.sep}", "").replace(here, ".")
             test = test.replace(here.lstrip("/"), ".")  # as some write it
+        test = re.sub(re.escape(str(self._scratch)) + r"/(s|\d+)\b", "/tmp", test)
         kind = {"passed": outcome.passed, "failed": outcome.failed}.get(
             case.status, outcome.skipped
         )
@@ -783,7 +799,7 @@ class Suite:
 
     def _execute(
         self, command: Sequence[str], tool: Toolchain, place: Path, extra: Mapping[str, str],
-        timeout: float | None,
+        timeout: float | None, tests_end: float | None = None,
     ) -> tuple[int | None, str]:  # fmt: skip
         """The exit code, or None when it had to be stopped, and what it said."""
         self._start_servers()
@@ -792,6 +808,8 @@ class Suite:
             env[name] = value.replace("$OLD", env.get(name, "")).strip()
         env.pop("GITHUB_ACTIONS", None)  # some tools would print notes for its log
         env["PWD"] = str(tool.where(place))
+        here = self._scratch_for(tool)
+        env |= dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(here))
         handle, name = tempfile.mkstemp(dir=self._temporary)
         with os.fdopen(handle, "wb") as stream:
             with self._lock:
@@ -806,9 +824,13 @@ class Suite:
                     raise ZavorraError(f"could not run {command[0]}: {error}") from None
                 self._running.add(process)
             try:
-                code = self._wait(process, timeout)
+                starts = re.compile(tool.starts, re.MULTILINE) if tool.starts else None
+                told = (Path(name), starts, tests_end) if starts and tests_end else None
+                code = self._wait(process, timeout, told)
             finally:
                 _kill(process)  # and what it left behind
+                if not tool.servers():
+                    shutil.rmtree(here, ignore_errors=True)
                 with self._lock:
                     self._running.discard(process)
         log = Path(name).read_text(encoding="utf-8", errors="replace")
@@ -817,15 +839,41 @@ class Suite:
             raise ZavorraError("stopped")
         return None if code is not None and code < 0 else code, _ANSI.sub("", log)
 
-    def _wait(self, process: subprocess.Popen[bytes], timeout: float | None) -> int | None:
-        """The exit code, or None after too long. The first runs have no timeout until one ends."""
+    def _wait(
+        self, process: subprocess.Popen[bytes], timeout: float | None,
+        told: tuple[Path, re.Pattern[str], float] | None = None,
+    ) -> int | None:  # fmt: skip
+        """The exit code, or None after too long. The first runs have no timeout until one ends.
+
+        `told`: where it says that the tests have started, and the seconds from there. A loop
+        without an end can fill the memory too, before its time is over.
+        """
         started = time.monotonic()
+        end = math.inf
         while True:
-            left = started + (timeout or self._patience) - time.monotonic()
+            left = min(started + (timeout or self._patience), end) - time.monotonic()
             if left <= 0:
                 return None
             with contextlib.suppress(subprocess.TimeoutExpired):
-                return process.wait(min(left, 2))
+                return process.wait(min(left, 0.5))
+            used = _memory_of(process.pid)
+            if self._baseline is None:
+                self._memory = max(self._memory, used)
+            elif used > 2 * self._memory + MORE_MEMORY:
+                return None
+            if told and end == math.inf:
+                text = told[0].read_text(encoding="utf-8", errors="replace")
+                if told[1].search(_ANSI.sub("", text)):
+                    end = time.monotonic() + told[2]
+
+    def _scratch_for(self, tool: Toolchain) -> Path:
+        """Where a command may leave temporary files: tests that are stopped do not clean up.
+
+        Another one each time, unless there is a server to find there.
+        """
+        path = self._scratch / ("s" if tool.servers() else str(next(self._scratches)))
+        path.mkdir(exist_ok=True)
+        return path
 
     def _start_servers(self) -> None:
         with self._lock:
@@ -834,6 +882,7 @@ class Suite:
                     subprocess.Popen(
                         command, cwd=tool.directory, stdin=subprocess.DEVNULL,
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        env={**os.environ, "TMPDIR": str(self._scratch_for(tool))},
                         start_new_session=True,
                     )
                     for tool in self.tools
@@ -872,6 +921,17 @@ def _first(logs: list[str]) -> str:
     lines = [line.strip() for log in logs for line in log.splitlines() if line.strip()]
     found = next((line for line in lines if "error" in line.lower()), lines[0] if lines else "")
     return f" ({found[:120]})" if found else ""
+
+
+def _memory_of(session: int) -> int:
+    """Bytes of all the processes that one has started. Nothing where the system does not say."""
+    total = 0
+    for path in Path("/proc").glob("[0-9]*/stat"):
+        with contextlib.suppress(OSError, ValueError, IndexError):
+            fields = path.read_text(errors="replace").rpartition(")")[2].split()
+            if int(fields[3]) == session:
+                total += int(fields[21]) * os.sysconf("SC_PAGE_SIZE")
+    return total
 
 
 def _kill(process: subprocess.Popen[bytes]) -> None:
