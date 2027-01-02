@@ -33,6 +33,7 @@ class MadeUp:
         self.runs = 0
         self.blind: list[str] = []
         self.also: set[str] = set()
+        self.why: frozenset[str] = frozenset()
 
     def failing(self, sources, tests, stop=False, *, seed="", whole=False):
         self.runs += 1
@@ -55,14 +56,19 @@ class MadeUp:
     def blamed(self):
         return frozenset()
 
+    def reasons(self):
+        return self.why
+
     def prepare(self, base, tries):
         pass
 
     interrupt = stop = lost
 
 
-def shrink(project, check: Check = lambda sources: True) -> dict[str, str]:
-    """What is left of each file that changed."""
+def shrink(
+    project, check: Check = lambda sources: True, made: type[MadeUp] = MadeUp, *more: str
+) -> dict[str, str]:
+    """What is left of each file that changed. `more`: what there is to pass besides the test."""
     change = read_change(project.root, "HEAD")
     (judge,) = judges(
         change, project.root, python="python", args=[], jobs=1, examples=False, only=[],
@@ -74,10 +80,10 @@ def shrink(project, check: Check = lambda sources: True) -> dict[str, str]:
         for path, source in files.items()
     }
     baseline = Baseline(
-        frozenset({"test"}), 0.0, frozenset(lines), ran=lines,
-        tests={(path, n): {"test"} for path, some in lines.items() for n in some},
+        frozenset({"test", *more}), 0.0, frozenset(lines), ran=lines,
+        tests={(path, n): {"test", *more} for path, some in lines.items() for n in some},
     )  # fmt: skip
-    search = Search(judge.files, baseline, MadeUp(check, files), 1, is_broken=judge.is_broken())
+    search = Search(judge.files, baseline, made(check, files), 1, is_broken=judge.is_broken())
     accepted = search.run()
     left = {}
     for parts in judge.files:
@@ -882,3 +888,73 @@ def test_every_part_of_a_piece_is_shown(project):
     assert _places(variable, variable.deleted & parts.judged) == [(4, 6, 3), (10, 11, 2)]
     alone = min(pieces, key=lambda piece: len(piece.deleted))
     assert _places(alone, alone.deleted & parts.judged) == [(4, 4, 1)]
+
+
+class Linted(MadeUp):
+    """A linter that wants to see each variable twice, or not at all."""
+
+    def __init__(self, check, files):
+        super().__init__(check, files)
+        self.also = {"lint"}
+
+    def failing(self, sources, tests, stop=False, *, seed="", whole=False):
+        self.why = super().failing(sources, tests) & {"test"}
+        words = Counter(re.findall(r"\$\w+", "".join({**self.files, **sources}.values())))
+        if not self.why and 1 in words.values():
+            self.why = frozenset({"lint"})
+        return self.why & tests
+
+
+def test_a_variable_goes_with_all_that_uses_it(project):
+    project.write("a.php", "<?php\n")
+    project.commit()
+    source = text("""
+        <?php
+
+        function total($prices)
+        {
+            $seen = 1;
+            $last = 0;
+            $sum = 0;
+            foreach ($prices as $price) {
+                $sum += $price;
+                $last = $price;
+            }
+            $seen += 1;
+            return $sum;
+        }
+    """)
+    project.write("a.php", source)
+
+    def check(sources):
+        (now,) = sources.values()
+        return "$sum += $price;" in now and "return $sum" in now and "$sum = 0" in now
+
+    left = shrink(project, check, Linted, "lint")["a.php"]
+    assert "$seen" not in left
+    assert "$last" not in left
+    assert check({Path(): left})
+
+
+class Unsteady(MadeUp):
+    """Without one line, a test fails until somebody sees that it fails anyway."""
+
+    known = False
+
+    def failing(self, sources, tests, stop=False, *, seed="", whole=False):
+        now = "".join({**self.files, **sources}.values())
+        wrong = not self.known and ("seen = 1" not in now or whole)
+        self.why = frozenset({"now and then"} if wrong else ())
+        return (super().failing(sources, tests) & {"test"} | self.why) & tests
+
+    def unsteady(self, tests, seed=""):
+        self.known = True
+        return tests & {"now and then"}, frozenset()
+
+
+def test_what_only_an_unsteady_test_has_kept_goes(project):
+    project.write("a.rb", "def f\nend\n")
+    project.commit()
+    project.write("a.rb", "def f\n  seen = 1\n  other = 2\nend\n")
+    left = shrink(project, lambda sources: True, Unsteady, "now and then")
+    assert left == {"a.rb": "def f\nend\n"}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +18,11 @@ Group = list[Piece]
 OTHER_SEED = "1"
 MAX_SHAKE = 10.0  # seconds
 CHANCES = 8  # that a test gets to fail, when it does so now and then
+MANY_USES = 8  # of a variable that goes with them
 RARE = 8  # lines with a word, few enough to think that they go together
+
+
+_RETURN = re.compile(r"\s*return\b")  # where a compiler wants one
 
 
 class Tests(Protocol):
@@ -47,6 +52,8 @@ class Tests(Protocol):
     def seen_failing(self, sources: dict[Path, str], tests: frozenset[str]) -> frozenset[str]: ...
 
     def blamed(self) -> frozenset[str]: ...
+
+    def reasons(self) -> frozenset[str]: ...
 
     def interrupt(self) -> None: ...
 
@@ -89,6 +96,7 @@ class Search:
         for (path, _), reached in baseline.tests.items():
             self._importers[path] |= reached
         self._refused: Group = []
+        self._why: dict[int, frozenset[str]] = {}  # a refused piece -> what failed without it
         self._rendered: dict[tuple[ChangedFile, bool, frozenset[int]], str] = {}
         self._known: dict[tuple[tuple[tuple[str, str], ...], frozenset[str]], bool] = {}
 
@@ -110,7 +118,10 @@ class Search:
             self._settle([idle])
         self._settle(self._chunks(self._open(statements)))
         self._again()
+        self._bound()
         self._confirm()
+        if self._look_again():
+            self._confirm()
 
     def _mistaken(self) -> bool:
         """Whether tries failed because of tests that fail without what was tried, too.
@@ -194,7 +205,8 @@ class Search:
         size = max(1, -(-len(pieces) // self.jobs))
         return [pieces[i : i + size] for i in range(0, len(pieces), size)]
 
-    def _settle(self, groups: list[Group], deeper: bool = True) -> None:
+    def _settle(self, groups: list[Group], deeper: bool = True, whole: bool = False) -> None:
+        """Accept what can go. `whole`: each group goes with all it has, or not at all."""
         while groups and not self._is_over():
             gone = self._gone()
             groups = [g for group in groups if (g := self._open(group, gone))]
@@ -216,6 +228,8 @@ class Search:
             self.progress(sum(map(len, self._gone().values())))
             if losers and not self._is_over() and self._mistaken():
                 groups = losers
+            elif whole:
+                return
             else:
                 groups = [part for group in losers for part in self._split(group, deeper)]
 
@@ -263,6 +277,73 @@ class Search:
             self._settle([[piece] for piece in retry], deeper=False)
             if len(self.accepted) < done:
                 return  # some went back: whatever is left to find, it is not worth a loop
+
+    def _bound(self) -> None:
+        """A variable and all that uses it, when no test but only a compiler or a linter minds.
+
+        Each of them alone is refused: the name would be unknown, or nothing would read it.
+        """
+        refused = self._open(self._refused)
+        groups, seen = [], set()
+        for piece in refused:
+            if piece.scope is None or piece.definition or not piece.names:
+                continue
+            group = self._with_uses(piece, refused)
+            key = frozenset(map(id, group))
+            if 1 < len(group) <= MANY_USES and key not in seen:
+                seen.add(key)
+                groups.append(group)
+        done = len(self.accepted)
+        for start in range(0, len(groups), self.jobs):
+            self._settle(groups[start : start + self.jobs], whole=True)
+        if len(self.accepted) > done:
+            self._again()
+
+    def _with_uses(self, piece: Piece, refused: Group) -> Group:
+        """Or nothing, when some of it is what a test needs, or cannot go at all."""
+        names, group, gone = set(piece.names), [piece], set(piece.deleted)
+        assert piece.scope is not None
+        inside = [
+            other
+            for other in refused
+            if other.file is piece.file
+            and other is not piece
+            and piece.scope[0] <= other.start
+            and other.end <= piece.scope[1]
+        ]
+        for other in sorted(inside, key=lambda each: (each.start, -each.end)):
+            if other.deleted <= gone or not other.words & names:
+                continue
+            if self._is_style(other) and not _RETURN.match(other.file.lines[other.start - 1]):
+                names |= other.names
+                group.append(other)
+                gone |= other.deleted
+        gone |= self._gone()[piece.file]
+        for n in range(piece.scope[0], piece.scope[1] + 1):
+            if n not in gone and names.intersection(WORD.findall(piece.file.lines[n - 1])):
+                return []
+        return group
+
+    def _is_style(self, piece: Piece) -> bool:
+        """Whether every test that ran without it has passed."""
+        why = self._why.get(id(piece), frozenset())
+        return bool(why) and why <= self.runner.also
+
+    def _look_again(self) -> bool:
+        """What only tests have kept that turned out to fail now and then can go, perhaps."""
+        kept = [
+            piece
+            for piece in self._open(self._refused)
+            if (why := self._why.get(id(piece))) and why <= self.dropped
+        ]
+        if not kept or self.enough:
+            return False
+        self._checking = False
+        self._refused = [piece for piece in self._refused if piece not in kept]
+        done = len(self.accepted)
+        self._settle([[piece] for piece in kept])
+        self._again()
+        return len(self.accepted) > done
 
     def _left(self, words: set[str], piece: Piece | None = None) -> Counter[str]:
         """On how many lines each word still is, without what is gone and without `piece`."""
@@ -464,6 +545,8 @@ class Search:
             return False
         sources = self._sources(pieces, blank=True, new=new)
         if sources is None:
+            if len(new) == 1:
+                self._why[id(new[0])] = frozenset(self.runner.also)
             return False
         tests = self._tests_for(new)
         if not tests:
@@ -471,6 +554,8 @@ class Search:
         key = (tuple(sorted((str(p), s) for p, s in sources.items())), tests)
         if key not in self._known:
             self._known[key] = self.runner.passes(sources, tests, all(piece.scope for piece in new))
+            if len(new) == 1 and not self._known[key]:
+                self._why[id(new[0])] = self.runner.reasons()
         return self._known[key]
 
     def reaching(self, piece: Piece) -> frozenset[str]:

@@ -258,7 +258,7 @@ class CodePieces:
 
     # Finding the pieces
 
-    def _children(self, container: Node) -> Iterator[tuple[Node, Node]]:
+    def children_of(self, container: Node) -> Iterator[tuple[Node, Node]]:
         """What a container holds, each with the first of the attributes above it."""
         first: Node | None = None
         after = -1  # the `case x:` that some begin with
@@ -281,7 +281,7 @@ class CodePieces:
 
     def _items(self, container: Node, scope: tuple[int, int] | None) -> list[Piece]:
         pieces: list[Piece] = []
-        for first, node in self._children(container):
+        for first, node in self.children_of(container):
             pieces.extend(self._item(first, node, scope))
         if container.type == "statement_list" and self.language.name == "Go":
             self._add_closures(container, pieces)
@@ -479,7 +479,7 @@ class CodePieces:
     @cached_property
     def beginning(self) -> tuple[int, int] | None:
         """Before the first statement of the file."""
-        for first, item in self._children(self.root):
+        for first, item in self.children_of(self.root):
             if self._text(item, item)[:5] not in _USE and item.type != "hash_bang_line":
                 return _first_line(first), first.start_point[1]
         return None
@@ -510,7 +510,7 @@ class CodePieces:
             node.type.startswith("class") or node.type == "declaration_list"
         ):
             wanted = inside if inside is not None else not self.language.compiled
-            for first, item in self._children(node) if wanted else ():
+            for first, item in self.children_of(node) if wanted else ():
                 if item.type in self.language.imports or item.type in self.language.ignored:
                     continue
                 if item.type.startswith("preproc_"):
@@ -531,7 +531,7 @@ class CodePieces:
             lines: set[int] = set()
             stack = list(node.named_children)
             if node.type in self.language.containers:
-                stack = [item for _, item in self._children(node)]
+                stack = [item for _, item in self.children_of(node)]
                 lines.update(n for i in stack for n in range(_first_line(i), _last_line(i) + 1))
                 stack = []
             while stack:
@@ -548,7 +548,7 @@ class CodePieces:
                     or inner.type
                     in {"declaration_list", "interface_body", "field_declaration_list"}
                 ):
-                    for _, item in self._children(inner):
+                    for _, item in self.children_of(inner):
                         lines.update(range(_first_line(item), _last_line(item) + 1))
                 else:
                     stack.extend(inner.named_children)
@@ -868,6 +868,10 @@ def _declared(node: Node) -> frozenset[str]:
             text = (inner.text or b"").decode(errors="replace")
             if WORD.fullmatch(text) and re.search(r"identifier|^name$|^constant$", inner.type):
                 found.add(text)
+        if inner.type == "assignment_expression":  # not a part of something: `a.b = 1`
+            left = inner.child_by_field_name("left")
+            if left is not None and left.type in {"identifier", "variable_name"}:
+                stack.append((left, True))
         for index, child in enumerate(inner.children):
             if not child.is_named or child.type.endswith(("block", "body", "statement_list")):
                 continue

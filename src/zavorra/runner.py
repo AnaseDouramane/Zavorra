@@ -107,6 +107,7 @@ class Runner:
         self._endless: dict[str, None] = {}  # tests that did not come to an end, in a try
         self._changed_tests: list[str] = []
         self._blamed: set[str] = set()  # every test that made a try fail
+        self._last = threading.local()  # what each thread has asked
         self._running: set[subprocess.Popen[bytes]] = set()
         self._stopped = False
         self._lock = threading.Lock()
@@ -471,8 +472,10 @@ class Runner:
     def _judge(
         self, result: dict[str, Any] | None, tests: frozenset[str], stop: bool
     ) -> frozenset[str]:
+        self._last.reasons = frozenset()
         if result is None:
             return tests
+        self._last.reasons = frozenset(result["not_passed"]) & tests
         for test in result["not_passed"][:5]:
             self._first.pop(test, None)
             self._first[test] = None
@@ -484,6 +487,11 @@ class Runner:
         """The tests that made a try fail since the last time this was asked."""
         blamed, self._blamed = frozenset(self._blamed), set()
         return blamed
+
+    def reasons(self) -> frozenset[str]:
+        """What failed in the last try of this thread, as far as it is known."""
+        reasons: frozenset[str] = getattr(self._last, "reasons", frozenset())
+        return reasons
 
     def unsteady(
         self, tests: frozenset[str], seed: str = SEED
