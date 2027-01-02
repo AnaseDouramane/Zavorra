@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
@@ -33,6 +34,7 @@ class RubyTool(Toolchain):
     """A unit is a test and its file: `spec/a_spec.rb [1:2]`, `test/a_test.rb ATest#test_b`."""
 
     most: int = 100_000
+    named: int = MANY
     start: list[str] = field(default_factory=list)  # such as `bundle exec`
 
     def environment(self) -> dict[str, str]:
@@ -61,6 +63,8 @@ class RubyTool(Toolchain):
 
 @dataclass(eq=False)
 class RSpec(RubyTool):
+    seed: int | None = None  # of the order, when it is another one each time
+
     def commands(
         self, place: Path, report: Path, units: Sequence[str] | None, stop: bool, workers: int
     ) -> list[list[str]]:
@@ -74,12 +78,16 @@ class RSpec(RubyTool):
             for name, tests in files.items()
         ]
         fail = ["--fail-fast"] if stop else ["--no-fail-fast"]
+        if self.seed is not None and not any(re.match(r"--(seed|order)\b", a) for a in self.args):
+            fail.append(f"--seed={self.seed}")
         return [
             [*self.start, "rspec", "--format=json", f"--out={report}", *fail, *self.args, *names]
         ]
 
     def read(self, place: Path, report: Path, log: str) -> list[Case]:
         found = read_json(report)
+        if self.seed is None and isinstance(found.get("seed"), int):
+            self.seed = found["seed"]  # a test that needs another before it has to have it always
         cases = []
         for each in found.get("examples", ()):
             name, _, place_in = each.get("id", "").partition("[")
@@ -97,7 +105,7 @@ class RSpec(RubyTool):
 @dataclass(eq=False)
 class Minitest(RubyTool):
     def environment(self) -> dict[str, str]:
-        return {**super().environment(), "RAILS_ENV": "test", "RACK_ENV": "test"}
+        return {**super().environment(), "RAILS_ENV": "test", "RACK_ENV": "test", "SEED": "1"}
 
     def commands(
         self, place: Path, report: Path, units: Sequence[str] | None, stop: bool, workers: int
