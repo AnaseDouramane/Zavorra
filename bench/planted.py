@@ -167,6 +167,11 @@ def places(path: Path, language: str) -> Iterator[Place]:
         return
     grammar = language_of(path.name)
     assert grammar is not None
+    depth, apart = 0, set[int]()  # what an `#if` chooses is not judged
+    for number, text in enumerate(lines):
+        depth += bool(re.match(r"\s*#if\b", text)) - bool(re.match(r"\s*#endif\b", text))
+        if depth:
+            apart.add(number)
     functions = grammar.functions
     bodies = grammar.containers | {"block"}
     stack = [grammar.parse(source, path.suffix)]
@@ -184,6 +189,8 @@ def places(path: Path, language: str) -> Iterator[Place]:
         items = [child for child in body.named_children if "comment" not in child.type]
         for before, item in itertools.pairwise(items):
             line, last = item.start_point[0], item.end_point[0]
+            if not apart.isdisjoint(range(node.start_point[0], node.end_point[0] + 1)):
+                continue
             text = (item.text or b"").decode()
             own = lines[line][: item.start_point[1]]
             if (
