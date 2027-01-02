@@ -783,14 +783,13 @@ def test_only_the_lines_with_a_mark_go(name, project, capfd, monkeypatch):
 
     arguments = ["--test", "make check"] if name == "make" else []
     temporary = Path(tempfile.mkdtemp())  # with a short name, since sockets go there
-    sockets = set(Path("/tmp").glob("zavorra[0-9]*"))
     with monkeypatch.context() as patch:
         patch.setenv("TMPDIR", str(temporary))
         patch.setattr(tempfile, "tempdir", str(temporary))
         assert main(["--apply", "--json", *arguments]) == 0
     assert list(temporary.iterdir()) == []
     temporary.rmdir()
-    assert set(Path("/tmp").glob("zavorra[0-9]*")) <= sockets
+    assert not Path(f"/tmp/zavorra{os.getpid()}").exists()  # the socket of the C# compiler
     out, err = capfd.readouterr()
     result = json.loads(out)
     assert "could not tell which lines" not in err
