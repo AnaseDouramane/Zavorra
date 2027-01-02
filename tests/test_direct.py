@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -14,14 +15,15 @@ MAVEN = """\
 [DEBUG] {here}/app/src/main/java/a/A.java
 [DEBUG] {here}/app/src/main/java/a/B.java
 [DEBUG] Command line options:
-[DEBUG] -d {here}/app/target/classes -classpath {here}/app/target/classes: \
--sourcepath {here}/app/src/main/java: -g --release 8 -encoding utf-8 -proc:none
+[DEBUG] -d {here}/app/target/classes -classpath {here}/app/target/classes{sep} \
+-sourcepath {here}/app/src/main/java{sep} -g --release 8 -encoding utf-8 -proc:none
 [DEBUG] incremental: nothing to say
 [INFO] --- maven-compiler-plugin:3.13.0:testCompile (default-testCompile) @ app ---
 [DEBUG] {here}/app/src/test/java/a/ATest.java
 [DEBUG] Command line options:
-[DEBUG] -d {here}/app/target/test-classes -classpath {here}/app/target/classes:/m2/junit.jar: \
--sourcepath {here}/app/src/test/java: -g --release 8
+[DEBUG] -d {here}/app/target/test-classes \
+-classpath {here}/app/target/classes{sep}/m2/junit.jar{sep} \
+-sourcepath {here}/app/src/test/java{sep} -g --release 8
 [INFO] --- maven-surefire-plugin:3.5.0:test (default-test) @ app ---
 [DEBUG]   (s) argLine = @{{argLine}} -Xss640k -Dhere={here}/app
 [DEBUG]   (f) basedir = {here}/app
@@ -32,7 +34,8 @@ MAVEN = """\
 """
 REPORT = """\
 <testsuite name="a.ATest"><properties>
-<property name="surefire.test.class.path" value="{here}/app/target/classes:/m2/junit-4.13.2.jar"/>
+<property name="surefire.test.class.path"
+ value="{here}/app/target/classes{sep}/m2/junit-4.13.2.jar"/>
 <property name="java.version" value="21"/><property name="colour" value="{here}/red"/>
 </properties><testcase classname="a.ATest" name="works" time="0.1"/></testsuite>
 """
@@ -46,9 +49,9 @@ def maven(tmp_path: Path) -> tuple[javac.Direct, Path, str]:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
     direct = javac.Direct()
-    said = direct.hear(MAVEN.format(here=place), place, place)
+    said = direct.hear(MAVEN.format(here=place, sep=os.pathsep), place, place)
     report = tmp_path / "TEST-a.ATest.xml"
-    report.write_text(REPORT.format(here=place))
+    report.write_text(REPORT.format(here=place, sep=os.pathsep))
     direct.read_report("app", report, place)
     return direct, place, said
 
@@ -68,7 +71,9 @@ def test_what_maven_says_is_enough_to_do_without(maven: tuple[javac.Direct, Path
     assert run.classpath == ["{here}/app/target/classes", "/m2/junit-4.13.2.jar"]
     assert direct.is_known
     other = place.with_name("other")  # one is enough
-    assert direct.hear(MAVEN.format(here=other), other, other).startswith("[INFO] ---")
+    assert direct.hear(MAVEN.format(here=other, sep=os.pathsep), other, other).startswith(
+        "[INFO] ---"
+    )
     assert direct.hear("", place, place) == "" and len(direct.compiles) == 2
 
 

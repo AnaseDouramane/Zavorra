@@ -223,5 +223,6 @@ class Direct:
             if "bin" in (parts := Path(path).parts)
         }
         inside = os.path.relpath(directory, self.root)
-        names = [f"{os.path.relpath(place, inside)}/{kind}" for place in places for kind in _MADE]
+        folders = [Path(os.path.relpath(place, inside)).as_posix() for place in places]
+        names = [f"{folder}/{kind}" for folder in folders for kind in _MADE]
         return tuple(sorted(names))
