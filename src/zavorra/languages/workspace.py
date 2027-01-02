@@ -117,7 +117,8 @@ class Workspace:
                             yours.chmod(mode)
 
     def _is_written(self, entry: os.DirEntry[str]) -> bool:
-        return entry.stat(follow_symlinks=False).st_mtime_ns >= self._since
+        # Not entry.stat(): on Windows a folder does not know what was written by another name.
+        return os.stat(entry.path, follow_symlinks=False).st_mtime_ns >= self._since
 
     def _copy(self, source: Path, target: Path, skip: Set[str], linked: bool) -> None:
         target.mkdir(parents=True, exist_ok=True)
