@@ -787,7 +787,7 @@ def test_only_the_lines_with_a_mark_go(name, project, capfd, monkeypatch):
         patch.setenv("TMPDIR", str(temporary))
         patch.setattr(tempfile, "tempdir", str(temporary))
         assert main(["--apply", "--json", *arguments]) == 0
-    assert list(temporary.iterdir()) == []
+    assert [str(path) for path in temporary.rglob("*")][-9:] == []
     temporary.rmdir()
     assert not Path(f"/tmp/zavorra{os.getpid()}").exists()  # the socket of the C# compiler
     out, err = capfd.readouterr()

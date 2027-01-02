@@ -31,6 +31,7 @@ from zavorra.languages.lessons import Lessons
 from zavorra.languages.live import Live
 from zavorra.languages.toolchain import QUIET, Case, Check, Toolchain
 from zavorra.languages.workspace import Workspace, scratch, temporary
+from zavorra.remove import remove
 from zavorra.runner import SEED, Baseline
 
 MIN_TIMEOUT = 60.0
@@ -101,6 +102,7 @@ class Suite:
         self._stopped = False
         self._lock = threading.Lock()
         self._temporary = temporary(root)
+        self._places: list[Workspace] = []
         self._scratch = scratch()
         self._scratches = itertools.count()
         self._since = time.time_ns() - 10**7  # the clock of the disk is a bit late
@@ -286,8 +288,11 @@ class Suite:
             tool.end()
         for live in self._live.values():
             live.close()
-        shutil.rmtree(self._temporary, ignore_errors=True)
-        shutil.rmtree(self._scratch, ignore_errors=True)
+        if os.name == "nt":
+            for place in self._places:
+                place.unlock()
+        remove(self._temporary)
+        remove(self._scratch)
 
     def sees(self, files: Sequence[CodePieces]) -> list[CodePieces]:
         """The files that something looks at: with nonsense in them, something has to fail."""
@@ -868,6 +873,7 @@ class Suite:
             skip = LEFT_OUT_ALWAYS.union(*(tool.skip for tool in self.tools))
             path = self._temporary / f"copy{number}" / self.root.name
             place = Workspace(self.root, path, self._encodings, skip, self._since)
+            self._places.append(place)
             if number > 1 and any(tool.seeds for tool in self.tools):
                 other = self._free.get()  # so that nobody uses it at this moment
                 try:
@@ -926,7 +932,7 @@ class Suite:
             finally:
                 _kill(process)  # and what it left behind
                 if not tool.servers():
-                    shutil.rmtree(here, ignore_errors=True)
+                    remove(here)
                 with self._lock:
                     self._running.discard(process)
         log = Path(name).read_text(encoding="utf-8", errors="replace")

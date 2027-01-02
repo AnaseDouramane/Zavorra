@@ -23,6 +23,7 @@ from typing import Any
 
 from zavorra.changes import environment as for_tests
 from zavorra.errors import ZavorraError
+from zavorra.remove import remove
 from zavorra.server import AVAILABLE, Server
 
 _INJECT = Path(__file__).parent / "inject"
@@ -135,7 +136,7 @@ class Runner:
         for server in (self._server, self._early):
             if server is not None:
                 server.close()
-        shutil.rmtree(self._temporary, ignore_errors=True)
+        remove(self._temporary)
 
     def _probe(self) -> list[str]:
         try:

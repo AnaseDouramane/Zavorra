@@ -1,11 +1,14 @@
 """What others wrote, in a repository or in a change, must not do more than their tests can."""
 
+import contextlib
 import ctypes
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 import pytest
@@ -13,6 +16,7 @@ import pytest
 from zavorra.cli import main
 from zavorra.effects import _output
 from zavorra.languages.workspace import Workspace
+from zavorra.remove import remove
 
 posix = pytest.mark.skipif(os.name == "nt", reason="not on Windows")
 BEFORE = "def f(x):\n    return x\n"
@@ -293,6 +297,46 @@ def test_copies_go_where_the_project_does(tmp_path):
 
 
 @posix
+def test_read_only_files_go_from_the_copy_and_stay_so_in_yours(tmp_path):
+    for name in (".git/objects/ab/cdef", "node_modules/a/a.js", "read.txt"):
+        path = tmp_path / "project" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("yours")
+        path.chmod(0o444)
+    copy = Workspace(tmp_path / "project", tmp_path / "copy", {}, set(), time.time_ns() + 10**9)
+    copy.unlock()
+    assert not [path for path in (tmp_path / "copy").rglob("*") if path.is_file()]
+    yours = [path for path in (tmp_path / "project").rglob("*") if path.is_file()]
+    assert len(yours) == 3
+    for path in yours:
+        assert path.read_text() == "yours"
+        assert not path.stat().st_mode & stat.S_IWRITE
+        path.chmod(0o644)
+
+
+def test_a_folder_where_nobody_may_write_goes_too(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir(mode=0o755)
+    inner = tmp_path / "ours" / "a" / "b"
+    inner.mkdir(parents=True)
+    (inner / "file").write_text("")
+    with contextlib.suppress(OSError):  # Windows may not allow it
+        (inner / "link").symlink_to(outside, target_is_directory=True)
+    mode = outside.stat().st_mode
+    inner.chmod(0o500)
+    inner.parent.chmod(0)
+    remove(tmp_path / "ours")
+    assert not (tmp_path / "ours").exists()
+    assert outside.stat().st_mode == mode
+
+
+def test_nothing_is_left_in_the_temporary_folder(changed, tmp_path_factory, capsys, monkeypatch):
+    temporary = tmp_path_factory.mktemp("temporary")
+    monkeypatch.setattr(tempfile, "tempdir", str(temporary))
+    assert main([]) == 0
+    assert list(temporary.iterdir()) == []
+
+
 def test_packages_that_tests_write_to_are_not_shared_for_long(tmp_path):
     root = tmp_path / "project"
     (root / "node_modules" / "it").mkdir(parents=True)

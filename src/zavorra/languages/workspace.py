@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
+import stat
 import sys
 import tempfile
 from collections.abc import Mapping, Set
@@ -94,6 +95,26 @@ class Workspace:
                         part = f"{entry.path}.zavorra"
                         shutil.copy2(entry.path, part)
                         os.replace(part, entry.path)
+
+    def unlock(self) -> None:
+        """Take away the files that are read-only, as those of git are: Windows keeps them.
+
+        Until then a linked one is yours too, by another name, and yours has to stay read-only.
+        """
+        for folder, _, names in os.walk(self.path):
+            for path in (Path(folder, name) for name in names):
+                with contextlib.suppress(OSError):
+                    mode = path.lstat().st_mode
+                    if path.is_symlink() or mode & stat.S_IWRITE:
+                        continue
+                    yours = self.root / path.relative_to(self.path)
+                    linked = yours.is_file() and yours.samefile(path)
+                    try:
+                        path.chmod(mode | stat.S_IWRITE)
+                        path.unlink()
+                    finally:
+                        if linked:
+                            yours.chmod(mode)
 
     def _is_written(self, entry: os.DirEntry[str]) -> bool:
         return entry.stat(follow_symlinks=False).st_mtime_ns >= self._since
