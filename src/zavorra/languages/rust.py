@@ -50,6 +50,7 @@ class Cargo(Toolchain):
     """A unit is a test of a target, `package:test=name path::to::test`, or all doc-tests."""
 
     most: int = 100_000
+    named: int = MANY
     compiles: bool = True
     starts: str = r"^\s+(Running|Doc-tests) "
     programs: dict[str, str] = field(default_factory=dict)  # a test program -> its unit

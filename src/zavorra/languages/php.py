@@ -86,7 +86,8 @@ def find_tools(root: Path, files: Iterable[Path], args: Sequence[str]) -> list[T
                 if (folder / "vendor/bin/phpstan").exists() and any(folder.glob("phpstan*.neon*")):
                     command = ("php", "-d", "memory_limit=-1", "vendor/bin/phpstan", "analyse",
                                "--error-format=raw", "--no-progress")  # fmt: skip
-                    checks = [[Check("phpstan", command, errors=r"^(\S+?\.php):\d+:(.*)$")]]
+                    errors = r"^(\S+?\.php):\d+:(.*)$"
+                    checks = [[Check("phpstan", command, errors=errors, keeps=True)]]
                 tells = (folder / "vendor/phpunit/phpunit/src/Event").is_dir()
                 found.setdefault(
                     folder,

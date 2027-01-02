@@ -109,6 +109,7 @@ class DotNet(Toolchain):
     # Of each project, the tests that have passed with each version of .NET.
     passed: dict[str, dict[str, set[str]]] = field(default_factory=dict)
     most: int = 100_000
+    named: int = MANY
     relaxed: tuple[str, ...] = ("-p:RunAnalyzers=false",)
 
     def environment(self) -> dict[str, str]:

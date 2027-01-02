@@ -19,7 +19,7 @@ import tempfile
 import threading
 import time
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -82,11 +82,14 @@ class Suite:
         self._baseline: Baseline | None = None
         self._where: dict[str, tuple[int, str]] = {}
         self._bad: set[str] = set()  # tests that fail as it is, now and then at least
+        self._bad_units: set[tuple[int, str]] = set()  # with one that has another name each time
+        self._halts = True  # until a run ends at a test that nobody asked for
         self._quick = True  # until something goes wrong only without it
         self._stable: set[str] = set()  # the tests that have the same name each time
         self._renamed: dict[tuple[int, str], tuple[str, int, int]] = {}
         self._good: dict[tuple[tuple[str, str], ...], set[str]] = defaultdict(set)
         self._blamed: set[str] = set()
+        self._last = threading.local()  # what each thread has asked
         self._recent: list[str] = []  # the tests that failed, the last one first
         self._ends_well: dict[int, bool] = {}  # tools whose last word means something
         self._lessons = Lessons(self.root, self._originals)
@@ -214,9 +217,11 @@ class Suite:
         With `whole`, nothing that was built before is used.
         """
         if stop and self._lessons.fails(self._by_path(sources)):
+            self._last.reasons = frozenset(self.also)
             return tests
         outcome = self._run(sources, tests, stop, whole)
         failing = tests - outcome.passed
+        self._last.reasons = frozenset(outcome.failed & tests if outcome.ended else ())
         if whole and failing:
             self._quick = False
         self._good[self._key(sources)] |= outcome.passed
@@ -264,6 +269,11 @@ class Suite:
     def blamed(self) -> frozenset[str]:
         blamed, self._blamed = frozenset(self._blamed), set()
         return blamed
+
+    def reasons(self) -> frozenset[str]:
+        """What failed in the last try of this thread, as far as it is known."""
+        reasons: frozenset[str] = getattr(self._last, "reasons", frozenset())
+        return reasons
 
     def interrupt(self) -> None:
         with self._lock:
@@ -415,7 +425,9 @@ class Suite:
                     continue
                 self._live[check.name], self._errors[check.name] = live, known
                 break
-            code, log = self._execute([*check.command], self.tools[number], place.path, {}, None)
+            code, log = self._execute(
+                [*check.command], self.tools[number], place.path, {}, None, keeps=check.keeps
+            )
             logs.append(log)
             if code == 0:
                 break
@@ -514,6 +526,8 @@ class Suite:
             if test not in again.units and names[unit] - outcome.units.keys():
                 renamed[unit].add(test)
         for unit, tests in renamed.items():
+            if tests & outcome.failed:
+                self._bad_units.add(unit)
             for test in tests:
                 del outcome.units[test]
             if passed := tests & outcome.passed:
@@ -651,17 +665,14 @@ class Suite:
                 outcome.built = False
                 return outcome
         if mine:
-            stop_here = stop and not self._shares(units, tests)
             likely = self._likely(mine) if stop and units is not None else frozenset()
             if likely:
                 some = {self._where[t] for t in likely}
-                ran = self._tests(place, some, stop_here, {}, quick)
-                self._count(ran)
+                ran = self._some_tests(place, some, likely, stop, quick)
                 if likely - ran.passed:
                     ran.failed |= outcome.failed
                     return ran
-            ran = self._tests(place, units, stop_here, {}, quick)
-            self._count(ran)
+            ran = self._some_tests(place, units, mine, stop, quick)
             ran.passed |= outcome.passed
             ran.failed |= outcome.failed
             outcome = ran
@@ -674,6 +685,22 @@ class Suite:
         for check in checks:
             if check.name not in outcome.passed | outcome.failed:
                 self._goes_well(place, check, sources, outcome, quick)
+        return outcome
+
+    def _some_tests(
+        self, place: Workspace, units: set[tuple[int, str]] | None, tests: frozenset[str],
+        stop: bool, quick: bool,
+    ) -> Outcome:  # fmt: skip
+        """`tests`, and what runs with them. With `stop`, up to the first of them that fails."""
+        halts = stop and self._halts and not self._shares(units, tests)
+        outcome = self._tests(place, units, halts, {}, quick)
+        self._count(outcome)
+        if halts and outcome.ended and outcome.failed and not outcome.failed & tests:
+            if tests <= outcome.passed:
+                return outcome
+            self._halts = False  # one that fails anyway has kept the others from running
+            outcome = self._tests(place, units, False, {}, quick)
+            self._count(outcome)
         return outcome
 
     def _likely(self, tests: frozenset[str]) -> frozenset[str]:
@@ -719,9 +746,18 @@ class Suite:
 
     def _shares(self, units: set[tuple[int, str]] | None, tests: frozenset[str]) -> bool:
         """Whether a test that fails anyway would end a run before those that matter."""
+        bad = {self._where[test] for test in self._bad - tests if test in self._where}
+        bad |= self._bad_units
         if units is None:
-            return bool(self._bad)
-        return any(self._where.get(test) in units for test in self._bad - tests)
+            return bool(bad)
+        for number, tool in enumerate(self.tools):
+            mine = {unit for n, unit in units if n == number}
+            others = {unit for n, unit in bad if n == number}
+            if mine and others and (mine & others or _runs_all(tool, mine)):
+                return True
+            if len(mine) > tool.named and _groups(mine) & _groups(others):
+                return True
+        return False
 
     def _differ(self, sources: Mapping[Path, str]) -> dict[Path, str]:
         """Those of `sources` that are not as on disk."""
@@ -742,7 +778,9 @@ class Suite:
         command = [*check.command]
         if quick:
             command = tool.quickly(place.path, command)
-        code, outcome.log = self._execute(command, tool, place.path, {}, self._timeout)
+        code, outcome.log = self._execute(
+            command, tool, place.path, {}, self._timeout, keeps=check.keeps
+        )
         fine = code == 0
         if code and known:
             errors = _told(check, outcome.log, place)
@@ -785,7 +823,7 @@ class Suite:
             some = None if units is None else sorted(u for n, u in units if n == number)
             if some == [] or (some is None and number in self._idle):
                 continue
-            if some and (len(some) > tool.most or not tool.selects or "" in some):
+            if some and _runs_all(tool, some):
                 some = None
             work = Path(tempfile.mkdtemp(dir=self._temporary))
             workers = os.cpu_count() or 1
@@ -901,7 +939,7 @@ class Suite:
 
     def _execute(
         self, command: Sequence[str], tool: Toolchain, place: Path, extra: Mapping[str, str],
-        timeout: float | None, tests_end: float | None = None,
+        timeout: float | None, tests_end: float | None = None, keeps: bool = False,
     ) -> tuple[int | None, str]:  # fmt: skip
         """The exit code, or None when it had to be stopped, and what it said."""
         self._start_servers()
@@ -910,7 +948,7 @@ class Suite:
             env[name] = value.replace("$OLD", env.get(name, "")).strip()
         env.pop("GITHUB_ACTIONS", None)  # some tools would print notes for its log
         env["PWD"] = str(tool.where(place))
-        here = self._scratch_for(tool)
+        here = self._scratch_for(tool, place if keeps else None)
         env |= dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(here))
         handle, name = tempfile.mkstemp(dir=self._temporary)
         with os.fdopen(handle, "wb") as stream:
@@ -931,7 +969,7 @@ class Suite:
                 code = self._wait(process, timeout, told)
             finally:
                 _kill(process)  # and what it left behind
-                if not tool.servers():
+                if not keeps and not tool.servers():
                     remove(here)
                 with self._lock:
                     self._running.discard(process)
@@ -968,12 +1006,13 @@ class Suite:
                 if told[1].search(_ANSI.sub("", text)):
                     end = time.monotonic() + told[2]
 
-    def _scratch_for(self, tool: Toolchain) -> Path:
+    def _scratch_for(self, tool: Toolchain, keeps: Path | None = None) -> Path:
         """Where a command may leave temporary files: tests that are stopped do not clean up.
 
-        Another one each time, unless there is a server to find there.
+        Another one each time, unless there is a server to find there, or what is kept for a copy.
         """
-        path = self._scratch / ("s" if tool.servers() else str(next(self._scratches)))
+        name = f"k-{keeps.parent.name}" if keeps else str(next(self._scratches))
+        path = self._scratch / ("s" if tool.servers() else name)
         path.mkdir(exist_ok=True)
         return path
 
@@ -1005,6 +1044,16 @@ SAMPLE = 5
 LEFT_OUT_ALWAYS = frozenset(
     {".next", ".nuxt", ".turbo", ".parcel-cache", "coverage", ".nyc_output"}
 )
+
+
+def _runs_all(tool: Toolchain, units: Collection[str]) -> bool:
+    """Whether it runs everything when it has to run these."""
+    return len(units) > tool.most or not tool.selects or "" in units
+
+
+def _groups(units: Iterable[str]) -> set[str]:
+    """Their files, packages or programs."""
+    return {unit.split(" ")[0] for unit in units}
 
 
 def _told(check: Check, log: str, place: Workspace) -> Counter[str]:

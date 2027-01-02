@@ -45,6 +45,7 @@ class Check:
     builds: bool = False  # what the tests run
     implied: bool = False  # it goes well whenever the tests can run
     live: bool = False  # it stays there to answer: see `zavorra.languages.live`
+    keeps: bool = False  # what it knows from the last time is in the temporary folder
 
 
 @dataclass(eq=False)
@@ -59,6 +60,7 @@ class Toolchain:
     skip: frozenset[str] = frozenset()  # folders not worth a copy
     selects: bool = True  # whether it can run only some units
     most: int = 200  # units to name one by one: with more, everything runs
+    named: int = 10**9  # the same: with more, all that is in the same file, package or program
     knows_tests: bool = True  # and not only whether all of them pass
     compiles: bool = False  # running the tests builds them, which can take any time
     starts: str = ""  # what it says when it has built the tests and they run
