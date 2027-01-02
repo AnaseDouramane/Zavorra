@@ -31,16 +31,16 @@ Commits left out: 2 (zavorra).
 
 | What Zavorra said | Findings | A hidden test runs them | Needed | Needed, by lines |
 | --- | --- | --- | --- | --- |
-| Anything | 428 | 400 | 37% | 42% |
+| Anything | 428 | 400 | 36% | 42% |
 | Effect: unused | 14 | 14 | 14% | 20% |
-| Effect: nothing | 54 | 47 | 26% | 24% |
-| Effect: work | 14 | 13 | 15% | 7% |
+| Effect: nothing | 55 | 48 | 25% | 24% |
+| Effect: work | 13 | 12 | 17% | 8% |
 | Effect: unchecked | 79 | 74 | 19% | 26% |
-| Effect: never runs | 162 | 152 | 66% | 67% |
+| Effect: never runs | 162 | 152 | 65% | 67% |
 | Effect: unknown | 105 | 100 | 17% | 23% |
-| A call in which it matters: yes | 54 | 52 | 63% | 63% |
-| A call in which it matters: none in 20 calls or more | 77 | 74 | 35% | 41% |
-| A call in which it matters: not looked for, or in few | 283 | 260 | 33% | 41% |
+| A call in which it matters: yes | 49 | 47 | 62% | 60% |
+| A call in which it matters: none in 20 calls or more | 76 | 73 | 36% | 37% |
+| A call in which it matters: not looked for, or in few | 289 | 266 | 33% | 43% |
 
 ## Every commit
 

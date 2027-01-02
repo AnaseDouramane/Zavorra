@@ -22,6 +22,7 @@ First version.
   the findings are notes on the pull request.
 - `--minutes` or Ctrl-C stop the search, with what was found until then.
 - A plugin for Claude Code.
+- [SECURITY.md](SECURITY.md) says what Zavorra can and cannot do to a project.
 
 [Unreleased]: https://github.com/AnaseDouramane/Zavorra/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/AnaseDouramane/Zavorra/releases/tag/v0.1.0

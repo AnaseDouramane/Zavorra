@@ -5,7 +5,7 @@ cases are often right and untested. Zavorra says what it can about each line: th
 uses it, that it changes nothing in the tests, that it only saves work, or what it does that no
 test looks at. But that is what happens *in your tests*. No tool can tell from them
 what your users do. For each entry, delete the line or write the test. With half of a project's
-tests hidden, the other half needed 66% of what no test had run, and 19% of what tests had run
+tests hidden, the other half needed 65% of what no test had run, and 19% of what tests had run
 without needing it: see [the benchmark](../bench/README.md#with-half-of-the-tests-hidden).
 
 **Your tests run without parts of your code.** A check such as `if not dry_run:` can be
@@ -27,8 +27,9 @@ anything real, run Zavorra in a container.
 - To tell what a line does, at most 500 of the tests that run it are compared.
 - When you stop it, with Ctrl-C or `--minutes`, you get what was found so far. It has passed
   all the tests like any other result, but there can be more.
-- A test that fails now and then can make Zavorra keep a line it could have dropped. For the
-  reverse, it would have to pass by chance in each of the last runs: up to ten.
+- A test that fails now and then can make Zavorra keep a line it could have dropped. One that fails
+  on the untouched change too is left out, and named. To drop a line that it needs, it would have
+  to pass by chance in each of the last runs: up to ten.
 - Tests run at the same time in one folder. Tests that share a file or a port can disturb
   each other; that makes Zavorra keep a line it could have dropped, never the reverse. Use
   `-j1` if it happens.

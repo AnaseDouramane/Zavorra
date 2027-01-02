@@ -126,9 +126,9 @@ the hidden half told how often it needed what Zavorra had found:
 | Zavorra said | A hidden test needed it |
 | --- | --- |
 | tests run it, and none fails without it | 19% |
-| no test runs it | 66% |
-| here is a call in which it matters | 63% |
-| tried 20 other calls or more, and it never mattered | 35% |
+| no test runs it | 65% |
+| here is a call in which it matters | 62% |
+| tried 20 other calls or more, and it never mattered | 36% |
 
 So a line that your tests run without needing it is most often one to delete. A line that no
 test runs is more often a test to write.
@@ -160,18 +160,18 @@ gson, Markdig, Monolog and Rack. **0 of 71** had a test or the build fail once t
 
 | | Commits | Lines that can go | Half take less than |
 | --- | --- | --- | --- |
-| Go | 8 | 49 of 280 (18%) | 90 seconds |
-| JavaScript | 6 | 30 of 124 (24%) | 56 seconds |
-| TypeScript | 12 | 195 of 643 (30%) | 78 seconds |
-| Rust | 9 | 37 of 292 (13%) | 93 seconds |
-| Java | 9 | 29 of 254 (11%) | 7 minutes |
-| C# | 9 | 23 of 345 (7%) | 6 minutes |
+| Go | 8 | 49 of 280 (18%) | 2 minutes |
+| JavaScript | 6 | 30 of 124 (24%) | 64 seconds |
+| TypeScript | 12 | 190 of 643 (30%) | 89 seconds |
+| Rust | 9 | 33 of 260 (13%) | 73 seconds |
+| Java | 9 | 28 of 254 (11%) | 7 minutes |
+| C# | 9 | 25 of 345 (7%) | 7 minutes |
 | PHP | 9 | 10 of 162 (6%) | 9 seconds |
-| Ruby | 9 | 16 of 168 (10%) | 39 seconds |
+| Ruby | 9 | 22 of 230 (10%) | 42 seconds |
 
 Three quarters of the lines in TypeScript are one commit of
 [marked](https://github.com/markedjs/marked/commit/1ce59ea827272b5d067f1e06d3ee4a1d52b1d9bb): what
-keeps old renderers working came in without a test that runs it. In five commits the limit of 12
+keeps old renderers working came in without a test that runs it. In four commits the limit of 12
 minutes ended the search before it was done. They ran two at a time on 4 cores.
 
 Zavorra was tried out and fixed on those 24 projects, so they say little about one it has never
