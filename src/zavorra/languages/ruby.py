@@ -15,6 +15,7 @@ from zavorra.languages.grammar import RUBY
 from zavorra.languages.toolchain import (
     ANY,
     INJECT,
+    Around,
     Case,
     Toolchain,
     insert,
@@ -23,6 +24,7 @@ from zavorra.languages.toolchain import (
     number,
     read_json,
     relative,
+    same,
 )  # fmt: skip
 
 MANY = 500  # examples to name one by one
@@ -46,11 +48,11 @@ class RubyTool(Toolchain):
     def traces(self, parts: CodePieces) -> bool:
         return parts.language is RUBY
 
-    def instrument(self, parts: CodePieces, first: int) -> str:
+    def instrument(self, parts: CodePieces, first: int, around: Around = same) -> str:
         texts = {
             (p.line, p.column): f"$zv_hit&.call({first + n});" for n, p in enumerate(parts.probes)
         }
-        return insert(parts.file.source, texts)
+        return insert(parts.file.source, around(texts))
 
     def unit_of(self, place: Path, key: str) -> str | None:
         file, _, test = key.partition("\t")

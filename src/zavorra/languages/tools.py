@@ -10,7 +10,7 @@ from pathlib import Path
 from zavorra.languages import dotnet, golang, javascript, jvm, php, ruby, rust
 from zavorra.languages.code import CodePieces
 from zavorra.languages.grammar import JAVASCRIPT, TYPESCRIPT
-from zavorra.languages.toolchain import Case, Toolchain
+from zavorra.languages.toolchain import Around, Case, Toolchain, same
 
 
 @dataclass(eq=False)
@@ -32,8 +32,8 @@ class Command(Toolchain):
     def traces(self, parts: CodePieces) -> bool:
         return getattr(parts, "language", None) in {JAVASCRIPT, TYPESCRIPT}
 
-    def instrument(self, parts: CodePieces, first: int) -> str:
-        return javascript.NodeTool(self.root, self.directory).instrument(parts, first)
+    def instrument(self, parts: CodePieces, first: int, around: Around = same) -> str:
+        return javascript.NodeTool(self.root, self.directory).instrument(parts, first, around)
 
     def tracing(self, hits: Path) -> dict[str, str]:
         return javascript.NodeTool(self.root, self.directory).tracing(hits)

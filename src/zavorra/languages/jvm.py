@@ -6,7 +6,7 @@ import contextlib
 import os
 import re
 import shutil
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
@@ -16,7 +16,10 @@ from tree_sitter import Node
 from zavorra.languages.code import CodePieces, walk
 from zavorra.languages.grammar import JAVA
 from zavorra.languages.grammar import words_of as _set
+from zavorra.languages.javac import Direct, by_module
 from zavorra.languages.toolchain import (
+    MANY_SWITCHES,
+    Around,
     Case,
     Check,
     Toolchain,
@@ -25,6 +28,7 @@ from zavorra.languages.toolchain import (
     junit,
     lenient,
     matches,
+    same,
 )  # fmt: skip
 from zavorra.mentions import files_with
 
@@ -47,6 +51,8 @@ _QUIET = [  # tools that look at the style, or that only slow the tests down
 _HELPER = """package {package};
 
 public final class P {{
+  private static final boolean[] OFF = off();
+  private static final String FOLDER = System.getenv("ZAVORRA_HITS");
   private static final java.util.concurrent.atomic.AtomicIntegerArray COUNT =
       new java.util.concurrent.atomic.AtomicIntegerArray({total});
   private static final java.util.concurrent.atomic.AtomicLongArray LAST =
@@ -62,7 +68,23 @@ public final class P {{
 
   private P() {{}}
 
+  private static boolean[] off() {{
+    String said = System.getenv("ZAVORRA_OFF");
+    boolean[] off = new boolean[{switches}];
+    for (String number : said == null || said.isEmpty() ? new String[0] : said.split(",")) {{
+      off[Integer.parseInt(number)] = true;
+    }}
+    return off;
+  }}
+
+  public static boolean on(int n) {{
+    return !OFF[n];
+  }}
+
   public static void h(int n) {{
+    if (FOLDER == null) {{
+      return;
+    }}
     int count = COUNT.incrementAndGet(n);
     long now = System.nanoTime();
     if (count > 100 || count < 0) {{
@@ -103,13 +125,9 @@ public final class P {{
   }}
 
   private static synchronized void write(String line) {{
-    String folder = System.getenv("ZAVORRA_HITS");
-    if (folder == null) {{
-      return;
-    }}
     try {{
       if (file == null) {{
-        java.io.File place = new java.io.File(folder);
+        java.io.File place = new java.io.File(FOLDER);
         file = new java.io.FileWriter(java.io.File.createTempFile("java", "", place));
       }}
       file.write(line);
@@ -132,6 +150,7 @@ class JavaTool(Toolchain):
     total: int = 0  # probes
     modules: dict[str, str] = field(default_factory=dict)  # test class -> its module
     reports: str = ""
+    unbuilt: str = r"COMPILATION ERROR|Compilation failed|task '\S*:compile\w*'"
 
     def before(self, place: Path) -> None:
         for path in self.where(place).glob(self.reports):
@@ -150,26 +169,35 @@ class JavaTool(Toolchain):
                 if not re.fullmatch(r"[\w.]+", name):  # JUnit 5 can show another name
                     name = listed.split("$")[0]
                 self.modules.setdefault(name, module)
+                self.heard(name, module, path, place, seconds)
                 nested = listed.removeprefix(name).lstrip("$")
                 test = f"{nested}.{case.get('name')}" if nested else str(case.get("name"))
                 cases.append(Case(name, test, status, seconds))
         return cases
 
+    def heard(self, name: str, module: str, report: Path, place: Path, seconds: float) -> None:
+        """A test of this class took so long."""
+
     def traces(self, parts: CodePieces) -> bool:
         return parts.language is JAVA and _source_root(parts) is not None
 
-    def instrument(self, parts: CodePieces, first: int) -> str:
+    def instrument(self, parts: CodePieces, first: int, around: Around = same) -> str:
         self.total = max(self.total, first + len(parts.probes))
         call = f"{_package(parts, self.directory)}.P.h"
         texts = {(p.line, p.column): f"{call}({first + n});" for n, p in enumerate(parts.probes)}
-        return insert(parts.file.source, texts)
+        return insert(parts.file.source, around(texts))
+
+    def asks(self, parts: CodePieces) -> str:
+        return f"({_package(parts, self.directory)}.P.on(%d))"
 
     def helpers(self, files: Iterable[CodePieces]) -> dict[Path, str]:
         found = {}
         for parts in files:
             root, name = _source_root(parts), _package(parts, self.directory)
             assert root is not None
-            found[root / name / "P.java"] = _HELPER.format(package=name, total=self.total)
+            found[root / name / "P.java"] = _HELPER.format(
+                package=name, total=self.total, switches=MANY_SWITCHES
+            )
         names = ("pom.xml", "build.gradle", "build.gradle.kts")
         return found | lenient(list(found), self.root, names, _STRICT)
 
@@ -181,6 +209,7 @@ class Maven(JavaTool):
     many: bool = False  # more than one module
     offline: bool = False  # everything was downloaded before
     shapes: dict[Path, Shape | None] = field(default_factory=dict)  # of the files in the copies
+    direct: Direct = field(default_factory=Direct)
 
     def clean(self, place: Path, written: Iterable[Path], whole: bool) -> None:
         """Only the files that are newer than their classes are compiled (see `_MAVEN`).
@@ -188,28 +217,38 @@ class Maven(JavaTool):
         So those that have the name of something that has changed have to look newer. This does not
         find all that can go wrong in other files, and the last run compiles everything.
         """
-        whole = whole or place not in self.shapes
+        fresh = whole or (place not in self.shapes and not self.seeds)
+        whole = fresh
         self.shapes[place] = None
         names: set[str] = set()
         for path in written:
             here = place / path.relative_to(self.root)
+            self.direct.changed(place, [path.relative_to(self.root)])
             before, now = self.shapes.get(here) or shape(path), shape(here)
             self.shapes[here] = now
             whole = whole or before.rest != now.rest
             names.update(name for some, _ in before.members ^ now.members for name in some)
         if names and not whole:
             for name in files_with(self.root, names, ["*.java"]):
+                self.direct.changed(place, [Path(name)])
                 with contextlib.suppress(OSError):
                     os.utime(place / name)
         if whole:
+            self.direct.stale[place] = None
             for pom in self.where(place).rglob("pom.xml"):
                 for name in ("classes", "test-classes", "maven-status"):
-                    shutil.rmtree(pom.parent / "target" / name, ignore_errors=True)
+                    folder = pom.parent / "target" / name
+                    if fresh:
+                        shutil.rmtree(folder, ignore_errors=True)
+                    for path in folder.rglob("*.class"):  # the rest is not from the compiler
+                        path.unlink(missing_ok=True)
 
     def commands(
         self, place: Path, report: Path, units: Sequence[str] | None, stop: bool, workers: int
     ) -> list[list[str]]:
         command = [self.program, "-B", "-ntp", *(["-o"] if self.offline else []), *_MAVEN]
+        if units is None and not self.offline:
+            command.append("-X")  # once, to know how it does what it does
         if units is not None:
             modules = sorted({self.modules.get(unit, ".") for unit in units})
             if self.many and modules != ["."]:
@@ -228,9 +267,61 @@ class Maven(JavaTool):
     def ending(self, seconds: int) -> list[str]:
         return [f"-Dsurefire.timeout={seconds}"]
 
+    def quickly(self, place: Path, command: Sequence[str]) -> list[str]:
+        return [part for part in command if part != "-X"]
+
+    def implies(self, check: Check, quick: bool) -> bool:
+        return check.implied or (quick and self.direct.works and not self.direct.slow)
+
+    def hear(self, place: Path, command: Sequence[str], log: str, fine: bool) -> str:
+        return self.direct.hear(log, place, self.where(place)) if "-X" in command else log
+
+    def heard(self, name: str, module: str, report: Path, place: Path, seconds: float) -> None:
+        if not self.direct.works:
+            self.direct.read_report(module, report, place)
+            self.direct.seconds[name] = self.direct.seconds.get(name, 0.0) + seconds
+
+    def folder(self, place: Path, command: Sequence[str]) -> Path:
+        here = next((part for part in command if part.startswith("-Dbasedir=")), "")
+        return Path(here.partition("=")[2]) if here else super().folder(place, command)
+
+    def get_ready(self, place: Path, folder: Path) -> bool:
+        if not self.direct.is_known or not self.direct.get_ready(place, folder / "direct"):
+            return False
+        self.direct.works = True
+        self.direct.stale[place] = None  # so that it compiles everything once
+        self.shapes.pop(place, None)  # and Maven too, if it has to go on without this
+        return self.direct.build(place, forgiving=True) is not None
+
+    def agrees(self, expected: Mapping[str, Set[str]], found: Mapping[str, Set[str]]) -> bool:
+        self.direct.compare(expected, found)
+        self.hurries = self.builds_fast = self.direct.works
+        if self.direct.works:
+            modules = {Path(out).parent for out in self.direct.compiles}
+            here = Path("{here}", self.directory.relative_to(self.root))
+            self.seeds = tuple(sorted(
+                path.relative_to(here).as_posix() for path in modules if path.is_relative_to(here)
+            ))  # fmt: skip
+        return self.direct.works
+
+    def build(self, place: Path) -> str | None:
+        return self.direct.build(place) if self.direct.works else None
+
+    def directly(
+        self, place: Path, report: Path, units: Sequence[str] | None, stop: bool,
+        first: Sequence[tuple[str, str]],
+    ) -> list[list[str]] | None:  # fmt: skip
+        modules = by_module(self.modules if units is None else units, self.modules)
+        return self.direct.commands(place, self.where(place), report, modules, stop, first)
+
+    def end(self) -> None:
+        self.direct.close()
+
     def read(self, place: Path, report: Path, log: str) -> list[Case]:
         cases = super().read(place, report, log)
         self.offline = self.offline or bool(cases)
+        if cases and not self.many:  # with more modules, some may not be compiled
+            self.direct.stale[place] = set()
         return cases
 
 
@@ -342,7 +433,7 @@ def _maven(root: Path, folder: Path, args: list[str]) -> Maven:
     wrapper = "mvnw.cmd" if os.name == "nt" else "./mvnw"
     program = "mvn" if shutil.which("mvn") or not (folder / wrapper).exists() else wrapper
     many = matches(r"<modules>", folder / "pom.xml")
-    command = (program, "-B", "-ntp", "-q", *_MAVEN, *args, "-fae", "test-compile")
+    command = (program, "-B", "-ntp", "-X", *_MAVEN, *args, "-fae", "test-compile")
     # The tests compile their module and what it needs: this is for the modules that need it.
     check = Check("mvn test-compile", command, not many, _ERRORS, implied=not many)
     return Maven(

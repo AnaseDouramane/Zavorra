@@ -17,6 +17,7 @@ from zavorra.languages.code import CodePieces
 from zavorra.languages.grammar import JAVASCRIPT, TYPESCRIPT
 from zavorra.languages.toolchain import (
     INJECT,
+    Around,
     Case,
     Check,
     Toolchain,
@@ -27,6 +28,7 @@ from zavorra.languages.toolchain import (
     number,
     read_json,
     relative,
+    same,
 )  # fmt: skip
 
 _TOOLS = ("vitest", "jest", "mocha", "bun", "node")
@@ -180,7 +182,7 @@ class NodeTool(Toolchain):
     def traces(self, parts: CodePieces) -> bool:
         return parts.language in {JAVASCRIPT, TYPESCRIPT}
 
-    def instrument(self, parts: CodePieces, first: int) -> str:
+    def instrument(self, parts: CodePieces, first: int, around: Around = same) -> str:
         texts: dict[tuple[int, int], str] = {}
         for count, probe in enumerate(parts.probes):
             call = f"__zvh({first + count})"
@@ -195,7 +197,7 @@ class NodeTool(Toolchain):
             return parts.file.source
         kind = ":any" if parts.language is TYPESCRIPT else ""
         texts[begin] = _HIT.replace("$", kind) + texts.get(begin, "")
-        source = insert(parts.file.source, texts)
+        source = insert(parts.file.source, around(texts))
         if self.builds:  # the compiler would complain of them
             first_line = re.match(r"(#!.*\n)?", source)
             at = first_line.end() if first_line else 0

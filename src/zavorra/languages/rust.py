@@ -13,7 +13,17 @@ from pathlib import Path
 
 from zavorra.languages.code import CodePieces
 from zavorra.languages.grammar import RUST
-from zavorra.languages.toolchain import ANY, Case, Check, Toolchain, insert, matches, nearest
+from zavorra.languages.toolchain import (
+    ANY,
+    Around,
+    Case,
+    Check,
+    Toolchain,
+    insert,
+    matches,
+    nearest,
+    same,
+)
 
 _MACRO = re.sub(
     r"\s*\n\s*",
@@ -21,9 +31,13 @@ _MACRO = re.sub(
     """#[allow(unused_macros)] macro_rules! __zvh{($n:expr)=>{{extern crate std as __zvs;
     static C: __zvs::sync::atomic::AtomicUsize=__zvs::sync::atomic::AtomicUsize::new(0);
     static T: __zvs::sync::atomic::AtomicU64=__zvs::sync::atomic::AtomicU64::new(0);
+    static Z: __zvs::sync::atomic::AtomicU8=__zvs::sync::atomic::AtomicU8::new(0);
     static S: __zvs::sync::Mutex<__zvs::vec::Vec<__zvs::string::String>>=
     __zvs::sync::Mutex::new(__zvs::vec::Vec::new());
     let o=__zvs::sync::atomic::Ordering::Relaxed;
+    if Z.load(o)==0{
+    Z.store(if __zvs::env::var_os("ZAVORRA_HITS").is_some(){1}else{2},o);}
+    if Z.load(o)==1{
     let c=C.fetch_add(1,o);
     let now=||__zvs::time::SystemTime::now().duration_since(__zvs::time::UNIX_EPOCH)
     .map_or(0,|d|d.as_micros() as u64);
@@ -37,7 +51,20 @@ _MACRO = re.sub(
     if let __zvs::result::Result::Ok(mut f)=__zvs::fs::OpenOptions::new()
     .create(true).append(true).open(p){
     let _=__zvs::io::Write::write_all(&mut f,__zvs::format!("{}\\t{}\\t{}\\n",$n,
-    __zvs::env::args().next().unwrap_or_default(),t).as_bytes());}}}}}}}} """,
+    __zvs::env::args().next().unwrap_or_default(),t).as_bytes());}}}}}}}}} """,
+)
+# Whether a statement is there: 1 when it is, 2 when not, and 0 until somebody has looked.
+_SWITCH = re.sub(
+    r"\s*\n\s*",
+    "",
+    """#[allow(unused_macros)] macro_rules! __zvo{($n:expr)=>{{extern crate std as __zvs;
+    static O: __zvs::sync::atomic::AtomicU8=__zvs::sync::atomic::AtomicU8::new(0);
+    let o=__zvs::sync::atomic::Ordering::Relaxed;
+    if O.load(o)==0{
+    let v=__zvs::env::var("ZAVORRA_OFF").unwrap_or_default();
+    let n=__zvs::string::ToString::to_string(&$n);
+    O.store(if v.split(',').any(|x|x==n){2}else{1},o);}
+    O.load(o)==1}}} """,
 )
 MANY = 200  # tests to name one by one
 _RUNNING = re.compile(r"^\s+Running (?:(unittests) )?(\S+) \((\S+)\)$")
@@ -53,6 +80,8 @@ class Cargo(Toolchain):
     named: int = MANY
     compiles: bool = True
     starts: str = r"^\s+(Running|Doc-tests) "
+    fails: str = r"^test ()(?!.* \(line \d+\))(.+?)(?: - should panic)? \.\.\. FAILED"
+    unbuilt: str = r"^error: could not compile"
     programs: dict[str, str] = field(default_factory=dict)  # a test program -> its unit
     versions: dict[str, str] = field(default_factory=dict)  # of the packages
 
@@ -144,12 +173,16 @@ class Cargo(Toolchain):
     def traces(self, parts: CodePieces) -> bool:
         return parts.language is RUST and parts.file.path.is_relative_to(self.directory)
 
-    def instrument(self, parts: CodePieces, first: int) -> str:
+    def asks(self, parts: CodePieces) -> str:
+        return "__zvo!(%d)"
+
+    def instrument(self, parts: CodePieces, first: int, around: Around = same) -> str:
         texts = {(p.line, p.column): f"__zvh!({first + n});" for n, p in enumerate(parts.probes)}
+        texts = dict(around(texts))
         for node in parts.root.named_children:
             if node.type != "inner_attribute_item" and "comment" not in node.type:
                 place = (node.start_point[0] + 1, node.start_point[1])
-                texts[place] = _MACRO + texts.get(place, "")
+                texts[place] = _MACRO + _SWITCH + texts.get(place, "")
                 break
         return insert(parts.file.source, texts)
 

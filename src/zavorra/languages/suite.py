@@ -19,27 +19,79 @@ import tempfile
 import threading
 import time
 from collections import Counter, defaultdict
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence, Set
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 
 from zavorra.changes import environment
 from zavorra.errors import ZavorraError
 from zavorra.languages.code import CodePieces
 from zavorra.languages.lessons import Lessons
 from zavorra.languages.live import Live
+from zavorra.languages.switches import OFF, Board, Texts
 from zavorra.languages.toolchain import QUIET, Case, Check, Toolchain
 from zavorra.languages.workspace import Workspace, scratch, temporary
 from zavorra.remove import remove
 from zavorra.runner import SEED, Baseline
 
 MIN_TIMEOUT = 60.0
+BUILDS = 4  # with fewer switches each time, and with none in the end
 MORE_MEMORY = 2**30  # bytes, above twice what the tests need with nothing gone
 MIN_ALONE = 15.0  # the same, for some tests that are there to run
 FAST = 5.0  # seconds for all the tests, to run some of them again and again
+PATIENCE = 20  # seconds to wait for another thread, until it is known what that saves
+ENOUGH = 6  # times to ask the switches before it is clear whether they help
 LIKELY = 5  # tests to run before the others, since they have just failed
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+@dataclass
+class Switched:
+    """A copy of the project where statements can be off without another build."""
+
+    place: Workspace
+    board: Board
+    passed: set[str]  # the tests that pass there with nothing off
+    gone: dict[Path, set[int]] = field(default_factory=dict)  # what is known not to be needed
+    fine: dict[frozenset[int], set[str]] = field(default_factory=lambda: defaultdict(set))
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    asked: list[tuple[float, bool]] = field(default_factory=list)  # seconds, and whether it told
+    tried: list[float] = field(default_factory=list)  # seconds of the tries with a build
+
+    def is_worth_it(self) -> bool:
+        """Whether asking first takes less time than it saves."""
+        if len(self.asked) < ENOUGH or len(self.tried) < 2:
+            return True
+        seconds = sum(time for time, _ in self.asked)
+        saved = sum(told for _, told in self.asked) * sum(self.tried) / len(self.tried)
+        return seconds < saved
+
+    @property
+    def patience(self) -> float:
+        """How long to wait for this copy, when somebody else is using it, before a build."""
+        if not self.asked or not self.tried:
+            return PATIENCE
+        asked = sum(time for time, _ in self.asked) / len(self.asked)
+        return max(0.0, sum(self.tried) / len(self.tried) - asked)
+
+
+class Watch:
+    """What a tool says while it runs, to know at once that a test has failed."""
+
+    def __init__(self, path: Path, fails: str, wanted: Set[str]) -> None:
+        self._path, self._read = path, 0
+        self._fails, self._wanted = re.compile(fails, re.MULTILINE), wanted
+
+    def has_failed(self) -> bool:
+        with self._path.open("rb") as stream:
+            stream.seek(self._read)
+            new = stream.read()
+        new = new[: new.rfind(b"\n") + 1]  # only whole lines
+        self._read += len(new)
+        text = _ANSI.sub("", new.decode("utf-8", "replace"))
+        return any(match[2] in self._wanted for match in self._fails.finditer(text))
 
 
 @dataclass
@@ -111,6 +163,7 @@ class Suite:
         self._since = time.time_ns() - 10**7  # the clock of the disk is a bit late
         self._free: queue.SimpleQueue[Workspace] = queue.SimpleQueue()
         self._made = 0
+        self._switched: Switched | None = None
 
     # What Search asks
 
@@ -195,7 +248,9 @@ class Suite:
             self._patience = max(self._timeout, 3 * (time.monotonic() - self._started))
 
     def prepare(self, base: Mapping[Path, str], tries: int) -> None:
-        """Every run starts from nothing, so there is nothing to get ready."""
+        """Every run starts from nothing, so there is nothing to build."""
+        if self._switched is not None:
+            self._switched.gone = self._gone(base)
 
     def lost(self) -> frozenset[str]:
         return frozenset()
@@ -216,21 +271,46 @@ class Suite:
 
         With `whole`, nothing that was built before is used.
         """
+        whole = whole and seed == SEED  # another one only tells what is left to chance
         if stop and self._lessons.fails(self._by_path(sources)):
             self._last.reasons = frozenset(self.also)
             return tests
-        outcome = self._run(sources, tests, stop, whole)
+        switched = self._switched if stop and not whole else None
+        if all(tool.builds_fast for tool in self.tools):
+            switched = None
+        asked = self._without(switched, sources, tests) if switched else None
+        if asked and (failing := tests - asked.passed):
+            self._note_failing(asked, failing, tests)
+            return failing
+        started = time.monotonic()
+        outcome = self._run(sources, tests & self._builds if asked else tests, stop, whole)
+        if asked:
+            failing = tests if outcome.failed else frozenset()
+            self._note_failing(outcome, failing, tests)
+            return failing
+        if switched and outcome.built:
+            switched.tried.append(time.monotonic() - started)
         failing = tests - outcome.passed
-        self._last.reasons = frozenset(outcome.failed & tests if outcome.ended else ())
         if whole and failing:
             self._quick = False
         self._good[self._key(sources)] |= outcome.passed
-        if stop and outcome.ended and outcome.built:
+        self._note_failing(outcome, failing if stop else frozenset(), tests)
+        return failing
+
+    @property
+    def _builds(self) -> frozenset[str]:
+        """What says by itself whether all of it compiles."""
+        return frozenset(check.name for check in self.checks if check.first)
+
+    def _note_failing(
+        self, outcome: Outcome, failing: frozenset[str], tests: frozenset[str]
+    ) -> None:
+        self._last.reasons = frozenset(outcome.failed & tests if outcome.ended else ())
+        if failing and outcome.ended and outcome.built:
             blamed = sorted(failing & (outcome.failed or failing))[:5]
             self._blamed.update(blamed)
             if len(blamed) < 5:  # or something has gone wrong in all of them
                 self._recent = [*blamed, *(t for t in self._recent if t not in blamed)][:100]
-        return failing
 
     def seen_failing(self, sources: Mapping[Path, str], tests: frozenset[str]) -> frozenset[str]:
         return self.failing(sources, tests)
@@ -319,6 +399,75 @@ class Suite:
         checks = frozenset(check.name for check in self.checks if check.first)
         return bool(self.failing(broken, checks or self._baseline.passed))
 
+    # Statements that are off, in place of a build
+
+    def _without(
+        self, switched: Switched, sources: Mapping[Path, str], tests: frozenset[str]
+    ) -> Outcome | None:
+        """How the tests go with statements off, when that is enough to know how they go without.
+
+        When they pass, it is still to see whether it can be built: the run at the end is a real
+        one, and if that fails this is not taken for an answer any more.
+        """
+        board, mine = switched.board, tests & switched.passed
+        if not mine or not switched.is_worth_it():
+            return None
+        gone = self._gone(sources)
+        if not (off := board.choose(gone, switched.gone)):
+            return None
+        if not switched.lock.acquire(timeout=switched.patience):
+            return None
+        try:
+            started = time.monotonic()
+            outcome = self._with_off(switched, off, mine)
+            failing = mine - outcome.passed
+            if failing:
+                tells = self._is_fine(switched, failing & outcome.failed or failing)
+            else:
+                switched.fine[off] |= mine
+                outcome.passed |= {check.name for check in self.checks}
+                seen = self._quick and bool(tests & self._builds) and tests <= outcome.passed
+                tells = seen and board.covers(gone)
+            switched.asked.append((time.monotonic() - started, tells))
+        finally:
+            switched.lock.release()
+        return outcome if tells else None
+
+    def _is_fine(self, switched: Switched, failing: frozenset[str]) -> bool:
+        """Whether some of these pass with only that off which is known not to be needed."""
+        base = switched.board.off(switched.gone)
+        if not base or failing & switched.fine[base]:
+            return True
+        some = frozenset(sorted(failing)[:LIKELY])
+        switched.fine[base] |= self._with_off(switched, base, some).passed
+        if failing & switched.fine[base]:
+            return True
+        sound = {n for off, tests in switched.fine.items() if off < base and tests for n in off}
+        switched.board.broken |= base - sound or base
+        return False
+
+    def _with_off(self, switched: Switched, off: Set[int], tests: frozenset[str]) -> Outcome:
+        extra = {OFF: ",".join(map(str, sorted(off)))}
+        likely = self._likely(tests)
+        for some in (likely, tests) if likely else (tests,):
+            units = {self._where[test] for test in some}
+            outcome = self._some_tests(switched.place, units, some, True, self._quick, extra)
+            if some - outcome.passed:
+                break
+        return outcome
+
+    def _gone(self, sources: Mapping[Path, str]) -> dict[Path, set[int]]:
+        """The lines with code that are blank in `sources`."""
+        found: dict[Path, set[int]] = {}
+        for parts in self.files:
+            source = sources.get(parts.file.path)
+            if source is not None and source != parts.file.source:
+                lines = source.split("\n")
+                found[self._real(parts.file.path)] = {
+                    n for n in parts.code if n <= len(lines) and not lines[n - 1].strip()
+                }
+        return found
+
     # How the tests run
 
     def _first_run(self) -> tuple[Outcome, float]:
@@ -326,6 +475,8 @@ class Suite:
         with self._workspace() as place:
             for number, tool in enumerate(self.tools):
                 self._ready(place, number, tool)
+            self._write(place, {})
+            for number, tool in enumerate(self.tools):
                 for choice in tool.checks:
                     self._choose(place, number, choice)
             started = time.monotonic()
@@ -340,6 +491,8 @@ class Suite:
                 outcome.failed -= again.passed
                 self._add_missing(outcome, again)
             for number, tool in enumerate(self.tools):
+                if self._goes_directly(place, number, outcome):
+                    continue
                 if tool.selects and not self._selects(place, number, outcome):
                     tool.selects = False
                     self._say(f"zavorra: {tool.name} cannot run some tests alone: slower")
@@ -395,6 +548,21 @@ class Suite:
                 self._execute([*check.command], tool, place.path, {}, None)
             outcome = self._tests(place, None, False, {})
         return outcome if outcome.ended else None
+
+    def _goes_directly(self, place: Workspace, number: int, outcome: Outcome) -> bool:
+        """Whether most tries can do without the tool: each test has to go as it did with it."""
+        tool = self.tools[number]
+        if not outcome.ended or not tool.get_ready(place.path, self._temporary):
+            return False
+        expected: dict[str, set[str]] = defaultdict(set)
+        found: dict[str, set[str]] = defaultdict(set)
+        for test in outcome.passed:
+            if outcome.units[test][0] == number:
+                expected[outcome.units[test][1]].add(test)
+        again = self._tests(place, {(number, unit) for unit in expected}, False, {}, True)
+        for test in again.passed:
+            found[again.units[test][1]].add(test)
+        return tool.agrees(expected, found)
 
     def _selects(self, place: Workspace, number: int, outcome: Outcome) -> bool:
         """Whether the tests of a few units are all there when only those units run."""
@@ -470,37 +638,37 @@ class Suite:
     def _trace_some(
         self, some: list[CodePieces]
     ) -> tuple[Outcome | None, list[tuple[Path, frozenset[int], int, str | None]]]:
-        sources: dict[Path, str] = {}
-        probes: list[tuple[Path, frozenset[int]]] = []
-        files: dict[int, list[CodePieces]] = defaultdict(list)
+        board = Board()
         for parts in some:
-            tool_number = next(n for n, tool in enumerate(self.tools) if tool.traces(parts))
-            source = self.tools[tool_number].instrument(parts, len(probes))
-            if parts.can_read(source):
-                sources[self._real(parts.file.path)] = source
-                files[tool_number].append(parts)
-                probes += [(parts.file.path, probe.lines) for probe in parts.probes]
-        if not sources:
-            return None, []
+            if next(tool for tool in self.tools if tool.traces(parts)).asks(parts):
+                board.add(self._real(parts.file.path), parts)
         folder = Path(tempfile.mkdtemp(dir=self._temporary))
-        env: dict[str, str] = {}
-        for number, traced in files.items():
-            sources |= {self._real(p): s for p, s in self.tools[number].helpers(traced).items()}
-            env |= self.tools[number].tracing(folder)
+        if self._switched is not None:
+            self._free.put(self._switched.place)
+            self._switched = None
         with self._workspace() as place:
             for number, tool in enumerate(self.tools):
                 self._ready(place, number, tool)
-            self._write(place, sources)
             root = place.path
-            for tool in self.tools:
-                for check in (c for choice in tool.checks for c in choice[:1] if c.builds):
-                    command = [*check.command, *tool.relaxed]
-                    code, log = self._execute(command, tool, root, {}, None)
-                    if code != 0:
-                        return Outcome(log=log), []
-            outcome = self._tests(place, None, False, env)
-        if not outcome.passed:
-            return outcome, []
+            for count in range(BUILDS):
+                remove(folder)
+                folder.mkdir()
+                sources, probes, files = self._with_probes(some, board)
+                if not sources:
+                    return None, []
+                env: dict[str, str] = {}
+                for number, traced in files.items():
+                    helpers = self.tools[number].helpers(traced)
+                    sources |= {self._real(path): text for path, text in helpers.items()}
+                    env |= self.tools[number].tracing(folder)
+                outcome = self._build_and_run(place, sources, env)
+                if board.is_empty or self._is_built(outcome):
+                    break
+                board.refuse(outcome.log if count < BUILDS - 2 else "")
+            if not outcome.passed:
+                return outcome, []
+            if not board.is_empty:
+                self._switched = Switched(place, board, {*outcome.passed})
         self.traced = {parts.file.path for traced in files.values() for parts in traced}
         found: set[tuple[int, int, str | None]] = set()
         keys: dict[tuple[int, str], str | None] = {}
@@ -515,6 +683,51 @@ class Suite:
                     found.add((int(probe), number, keys[number, key]))
         shutil.rmtree(folder, ignore_errors=True)
         return outcome, [(*probes[n], number, unit) for n, number, unit in found]
+
+    def _with_probes(
+        self, some: list[CodePieces], board: Board
+    ) -> tuple[dict[Path, str], list[tuple[Path, frozenset[int]]], dict[int, list[CodePieces]]]:
+        """The sources, the file and the lines of each probe, and the files of each tool."""
+        sources: dict[Path, str] = {}
+        probes: list[tuple[Path, frozenset[int]]] = []
+        files: dict[int, list[CodePieces]] = defaultdict(list)
+        for parts in some:
+            path = self._real(parts.file.path)
+            number, tool = next(
+                (n, tool) for n, tool in enumerate(self.tools) if tool.traces(parts)
+            )
+
+            def around(texts: Texts, path: Path = path, asks: str = tool.asks(parts)) -> Texts:
+                return board.around(path, texts, asks)
+
+            source = tool.instrument(parts, len(probes), around)
+            if not parts.can_read(source):
+                board.drop(path)
+                source = tool.instrument(parts, len(probes))
+            if parts.can_read(source):
+                sources[path] = source
+                files[number].append(parts)
+                probes += [(parts.file.path, probe.lines) for probe in parts.probes]
+        return sources, probes, files
+
+    def _build_and_run(
+        self, place: Workspace, sources: Mapping[Path, str], env: Mapping[str, str]
+    ) -> Outcome:
+        self._write(place, sources)
+        for tool in self.tools:
+            for check in (c for choice in tool.checks for c in choice[:1] if c.builds):
+                command = [*check.command, *tool.relaxed]
+                code, log = self._execute(command, tool, place.path, {}, None)
+                if code != 0:
+                    return Outcome(log=log)
+        return self._tests(place, None, False, env)
+
+    def _is_built(self, outcome: Outcome) -> bool:
+        """Whether all the tests could run: some can be in a package that compiles."""
+        signs = [tool.unbuilt for tool in self.tools if tool.unbuilt]
+        return bool(outcome.passed) and not any(
+            re.search(sign, outcome.log, re.MULTILINE) for sign in signs
+        )
 
     def _compare(self, outcome: Outcome, again: Outcome) -> None:
         """Tests with another name each time count together: as many have to pass."""
@@ -656,7 +869,11 @@ class Suite:
         self._write(place, sources, whole)
         quick = self._quick and not whole
         outcome = Outcome()
-        before = [c for c in checks if self._is_first(c) and not (c.implied and mine)]
+        implied = {
+            check.name for check in checks
+            if mine and self.tools[self._where[check.name][0]].implies(check, quick)
+        }  # fmt: skip
+        before = [c for c in checks if self._is_first(c) and c.name not in implied]
         for check in before:
             if not (stop or not mine or check.builds):
                 continue
@@ -680,7 +897,6 @@ class Suite:
                 self._doubt(place, sources, units, outcome, quick)
             if stop and mine - outcome.passed:
                 return outcome
-        implied = {check.name for check in checks if check.implied} if mine else set()
         outcome.passed |= implied - outcome.failed
         for check in checks:
             if check.name not in outcome.passed | outcome.failed:
@@ -689,29 +905,44 @@ class Suite:
 
     def _some_tests(
         self, place: Workspace, units: set[tuple[int, str]] | None, tests: frozenset[str],
-        stop: bool, quick: bool,
+        stop: bool, quick: bool, extra: Mapping[str, str] = MappingProxyType({}),
     ) -> Outcome:  # fmt: skip
         """`tests`, and what runs with them. With `stop`, up to the first of them that fails."""
         halts = stop and self._halts and not self._shares(units, tests)
-        outcome = self._tests(place, units, halts, {}, quick)
+        wanted = self._only(tests) if stop else frozenset[str]()
+        outcome = self._tests(place, units, halts, extra, quick, wanted)
         self._count(outcome)
         if halts and outcome.ended and outcome.failed and not outcome.failed & tests:
             if tests <= outcome.passed:
                 return outcome
             self._halts = False  # one that fails anyway has kept the others from running
-            outcome = self._tests(place, units, False, {}, quick)
+            outcome = self._tests(place, units, False, extra, quick)
             self._count(outcome)
         return outcome
+
+    def _only(self, tests: frozenset[str]) -> frozenset[str]:
+        """Those that nobody can take for another one that may fail anyway."""
+        others = {_name(test) for test in (self._where.keys() | self._bad) - tests}
+        return frozenset(_name(test) for test in tests) - others
 
     def _likely(self, tests: frozenset[str]) -> frozenset[str]:
         """Some that fail more often than not, when all of `tests` take much longer."""
         base = self._baseline
         if base is None or not all(tool.selects for tool in self.tools):
             return frozenset()
+        if all(tool.hurries for tool in self.tools):  # no need for a run of their own
+            return frozenset()
         start, each = self._costs()
         cost = sum(base.times.get(test, each) for test in tests)
         likely = frozenset([test for test in self._recent if test in tests][:LIKELY])
         return likely if cost > max(0.5, start) and 3 * len(likely) < len(tests) else frozenset()
+
+    def _first(self, number: int) -> list[tuple[str, str]]:
+        """The units and the tests of a tool that failed last."""
+        recent = [(*self._where[test], test) for test in self._recent if test in self._where]
+        return [(unit, test.removeprefix(f"{unit} > ")) for n, unit, test in recent if n == number][
+            :LIKELY
+        ]
 
     def _note_start(self, cases: list[Case], seconds: float) -> None:
         """What a try takes besides its tests. One that ends at a failure says too little."""
@@ -777,6 +1008,10 @@ class Suite:
         tool = self.tools[self._where[check.name][0]]
         command = [*check.command]
         if quick:
+            if check.builds and (wrong := tool.build(place.path)) is not None:
+                outcome.log = wrong
+                (outcome.failed if wrong else outcome.passed).add(check.name)
+                return not wrong
             command = tool.quickly(place.path, command)
         code, outcome.log = self._execute(
             command, tool, place.path, {}, self._timeout, keeps=check.keeps
@@ -814,8 +1049,9 @@ class Suite:
 
     def _tests(
         self, place: Workspace, units: set[tuple[int, str]] | None, stop: bool,
-        extra: Mapping[str, str], quick: bool = False,
+        extra: Mapping[str, str], quick: bool = False, wanted: Set[str] = frozenset(),
     ) -> Outcome:  # fmt: skip
+        """`wanted`: names of tests. When one of them fails, nothing else has to run."""
         outcome = Outcome()
         self.runs += 1
         twice: set[str] = set()
@@ -841,11 +1077,22 @@ class Suite:
             report = work / "report"
             tool.before(place.path)
             started = time.monotonic()
-            for command in tool.commands(place.path, report, some, stop, workers):
+            commands = (
+                tool.directly(place.path, report, some, stop, self._first(number) if stop else [])
+                if quick
+                else None
+            )
+            if commands is not None and (wrong := tool.build(place.path)) != "":
+                clean, logs, commands = not wrong, [wrong or ""], [] if wrong else None
+            if commands is None:
+                commands = tool.commands(place.path, report, some, stop, workers)
                 if quick:
-                    command = tool.quickly(place.path, command)
+                    commands = [tool.quickly(place.path, command) for command in commands]
+            for command in commands:
                 command = [*command, *ending]
-                code, log = self._execute(command, tool, place.path, extra, timeout, tests_end)
+                code, log = self._execute(
+                    command, tool, place.path, extra, timeout, tests_end, wanted=wanted
+                )
                 logs.append(log)
                 clean = clean and code == 0
                 outcome.ended = outcome.ended and code is not None
@@ -904,7 +1151,8 @@ class Suite:
     @contextlib.contextmanager
     def _workspace(self) -> Iterator[Workspace]:
         with self._lock:
-            make = self._free.empty() and self._made < self.jobs + 1
+            kept = self._switched is not None
+            make = self._free.empty() and self._made < self.jobs + 1 + kept
             self._made += make
             number = self._made
         if make:
@@ -913,17 +1161,31 @@ class Suite:
             place = Workspace(self.root, path, self._encodings, skip, self._since)
             self._places.append(place)
             if number > 1 and any(tool.seeds for tool in self.tools):
-                other = self._free.get()  # so that nobody uses it at this moment
-                try:
+                with self._another() as other:
                     self._seed(place, other)
-                finally:
-                    self._free.put(other)
         else:
             place = self._free.get()
         try:
             yield place
         finally:
-            self._free.put(place)
+            if self._switched is None or self._switched.place is not place:
+                self._free.put(place)
+
+    @contextlib.contextmanager
+    def _another(self) -> Iterator[Workspace]:
+        """One that is there and that nobody uses at this moment."""
+        try:
+            other = self._free.get_nowait()
+        except queue.Empty:
+            if self._switched is not None:  # it can be the only one
+                with self._switched.lock:
+                    yield self._switched.place
+                return
+            other = self._free.get()
+        try:
+            yield other
+        finally:
+            self._free.put(other)
 
     def _seed(self, place: Workspace, other: Workspace) -> None:
         """Begin with what was built in another copy."""
@@ -940,6 +1202,7 @@ class Suite:
     def _execute(
         self, command: Sequence[str], tool: Toolchain, place: Path, extra: Mapping[str, str],
         timeout: float | None, tests_end: float | None = None, keeps: bool = False,
+        wanted: Set[str] = frozenset(),
     ) -> tuple[int | None, str]:  # fmt: skip
         """The exit code, or None when it had to be stopped, and what it said."""
         self._start_servers()
@@ -947,7 +1210,8 @@ class Suite:
         for name, value in (*tool.environment().items(), *extra.items()):
             env[name] = value.replace("$OLD", env.get(name, "")).strip()
         env.pop("GITHUB_ACTIONS", None)  # some tools would print notes for its log
-        env["PWD"] = str(tool.where(place))
+        folder = tool.folder(place, command)
+        env["PWD"] = str(folder)
         here = self._scratch_for(tool, place if keeps else None)
         env |= dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(here))
         handle, name = tempfile.mkstemp(dir=self._temporary)
@@ -957,7 +1221,7 @@ class Suite:
                     raise ZavorraError("stopped")
                 try:
                     process = subprocess.Popen(
-                        command, cwd=tool.where(place), env=env, stdin=subprocess.DEVNULL,
+                        command, cwd=folder, env=env, stdin=subprocess.DEVNULL,
                         stdout=stream, stderr=subprocess.STDOUT, start_new_session=True,
                     )  # fmt: skip
                 except OSError as error:
@@ -966,7 +1230,8 @@ class Suite:
             try:
                 starts = re.compile(tool.starts, re.MULTILINE) if tool.starts else None
                 told = (Path(name), starts, tests_end) if starts and tests_end else None
-                code = self._wait(process, timeout, told)
+                watch = Watch(Path(name), tool.fails, wanted) if tool.fails and wanted else None
+                code = self._wait(process, timeout, told, watch)
             finally:
                 _kill(process)  # and what it left behind
                 if not keeps and not tool.servers():
@@ -977,16 +1242,17 @@ class Suite:
         os.unlink(name)
         if self._stopped:
             raise ZavorraError("stopped")
-        return None if code is not None and code < 0 else code, _ANSI.sub("", log)
+        log = tool.hear(place, command, _ANSI.sub("", log), code == 0)
+        return None if code is not None and code < 0 else code, log
 
     def _wait(
         self, process: subprocess.Popen[bytes], timeout: float | None,
-        told: tuple[Path, re.Pattern[str], float] | None = None,
+        told: tuple[Path, re.Pattern[str], float] | None = None, watch: Watch | None = None,
     ) -> int | None:  # fmt: skip
         """The exit code, or None after too long. The first runs have no timeout until one ends.
 
         `told`: where it says that the tests have started, and the seconds from there. A loop
-        without an end can fill the memory too, before its time is over.
+        without an end can fill the memory too, before its time is over. `watch` ends it, too.
         """
         started = time.monotonic()
         end = math.inf
@@ -995,7 +1261,9 @@ class Suite:
             if left <= 0:
                 return None
             with contextlib.suppress(subprocess.TimeoutExpired):
-                return process.wait(min(left, 0.5))
+                return process.wait(min(left, 0.2 if watch else 0.5))
+            if watch and watch.has_failed():
+                return 1
             used = _memory_of(process.pid)
             if self._baseline is None:
                 self._memory = max(self._memory, used)
@@ -1044,6 +1312,11 @@ SAMPLE = 5
 LEFT_OUT_ALWAYS = frozenset(
     {".next", ".nuxt", ".turbo", ".parcel-cache", "coverage", ".nyc_output"}
 )
+
+
+def _name(test: str) -> str:
+    """Without the group that it is in."""
+    return test.partition(" > ")[2] or test
 
 
 def _runs_all(tool: Toolchain, units: Collection[str]) -> bool:

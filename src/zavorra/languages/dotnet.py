@@ -8,16 +8,19 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ElementTree
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
 from zavorra.changes import git
 from zavorra.languages.code import CodePieces
+from zavorra.languages.csc import LOG, PROBE, Direct
 from zavorra.languages.grammar import CSHARP
 from zavorra.languages.toolchain import (
     ANY,
+    MANY_SWITCHES,
+    Around,
     Case,
     Check,
     Toolchain,
@@ -25,6 +28,7 @@ from zavorra.languages.toolchain import (
     lenient,
     matches,
     nearest,
+    same,
 )
 
 _PIPE = f"zavorra{os.getpid()}"
@@ -34,6 +38,7 @@ _QUIET = [  # a copy has no history to read
 ]  # fmt: skip
 MANY = 100  # classes to name one by one
 _QUICK = "zavorra-quick.proj"
+_STOP = ["--", "xUnit.StopOnFail=true", "NUnit.StopOnError=true"]
 _ESCAPED = r"\\\1"
 _STRICT = [
     (r"(<(MSBuild|CodeAnalysis)?TreatWarningsAsErrors>\s*)(?i:true)", r"\1false"),
@@ -52,9 +57,27 @@ namespace ZvProbe
         private static readonly long Start = System.DateTime.UtcNow.Ticks;
         private static long Spent;
         private static System.IO.StreamWriter File;
+        private static readonly string Folder =
+            System.Environment.GetEnvironmentVariable("ZAVORRA_HITS");
+        private static readonly bool[] Off = Read();
+
+        private static bool[] Read()
+        {{
+            bool[] off = new bool[{switches}];
+            string said = System.Environment.GetEnvironmentVariable("ZAVORRA_OFF");
+            if (string.IsNullOrEmpty(said)) return off;
+            foreach (string number in said.Split(',')) off[int.Parse(number)] = true;
+            return off;
+        }}
+
+        internal static bool On(int n)
+        {{
+            return !Off[n];
+        }}
 
         internal static void H(int n)
         {{
+            if (Folder == null) return;
             long now = System.DateTime.UtcNow.Ticks;
             int count = System.Threading.Interlocked.Increment(ref Count[n]);
             if (count > 100 || count < 0)
@@ -64,8 +87,6 @@ namespace ZvProbe
                 if (now - Last[n] < System.TimeSpan.TicksPerMillisecond * (busy ? 100 : 1)) return;
             }}
             Last[n] = now;
-            string folder = System.Environment.GetEnvironmentVariable("ZAVORRA_HITS");
-            if (folder == null) return;
             string line = n + "\\t" + System.AppDomain.CurrentDomain.BaseDirectory + "\\t" + Test();
             lock (Lock)
             {{
@@ -74,7 +95,7 @@ namespace ZvProbe
                 if (File == null)
                 {{
                     File = new System.IO.StreamWriter(
-                        System.IO.Path.Combine(folder, System.Guid.NewGuid().ToString("N")));
+                        System.IO.Path.Combine(Folder, System.Guid.NewGuid().ToString("N")));
                     File.AutoFlush = true;
                 }}
                 File.Write(line + "\\n");
@@ -111,6 +132,11 @@ class DotNet(Toolchain):
     most: int = 100_000
     named: int = MANY
     relaxed: tuple[str, ...] = ("-p:RunAnalyzers=false",)
+    programs: dict[tuple[str, str], str] = field(default_factory=dict)  # by project and version
+    direct: Direct = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.direct = Direct(self.root, _PIPE)
 
     def environment(self) -> dict[str, str]:
         return {
@@ -176,8 +202,77 @@ class DotNet(Toolchain):
             ])  # fmt: skip
         return found
 
+    def clean(self, place: Path, written: Iterable[Path], whole: bool) -> None:
+        self.direct.changed(place, [path.relative_to(self.root) for path in written])
+        if whole:
+            self.direct.forget(place)
+
+    def implies(self, check: Check, quick: bool) -> bool:
+        return check.implied or (quick and self.direct.works)
+
+    def hear(self, place: Path, command: Sequence[str], log: str, fine: bool) -> str:
+        path = self.where(place) / LOG
+        if path.is_file():
+            if fine and not self.direct.calls:
+                said = path.read_text(encoding="utf-8", errors="replace")
+                names = git(self.root, "ls-files", "-z", "-co", "--exclude-standard", "--", "*proj")
+                self.direct.hear(place, said, names.split("\0"))
+            path.unlink()
+        if fine and command[1] == "build":
+            self.direct.built(place)
+        return log
+
+    def get_ready(self, place: Path, folder: Path) -> bool:
+        found: list[str] = []
+        for project, versions in self.passed.items():
+            one = self.versions.get(project)
+            found += [self.programs[project, v] for v in versions if one in (None, v)]
+        if not self._own or not found or not self._compiler or not self.direct.keep(place, found):
+            return False
+        self.direct.works = True
+        self.direct.everything(place)
+        return self.direct.build(place) == ""
+
+    def agrees(self, expected: Mapping[str, Set[str]], found: Mapping[str, Set[str]]) -> bool:
+        same = all(tests <= found.get(unit, set()) for unit, tests in expected.items())
+        self.direct.works = self.direct.works and same
+        self.builds_fast = self.direct.works
+        if self.direct.works:
+            self.seeds = self.direct.seeds(self.directory)
+        return self.direct.works
+
+    def build(self, place: Path) -> str | None:
+        return self.direct.build(place) if self.direct.works else None
+
+    @cached_property
+    def _own(self) -> bool:
+        """Whether all that the user wants for the tests is known to mean the same here."""
+        return not {*self.args} - {*_known(self.args)}
+
+    def directly(
+        self, place: Path, report: Path, units: Sequence[str] | None, stop: bool,
+        first: Sequence[tuple[str, str]],
+    ) -> list[list[str]] | None:  # fmt: skip
+        if not self.direct.works:
+            return None
+        found: list[list[str]] = []
+        for command in self.commands(place, report, units, stop, 1):
+            project = Path(command[2]).relative_to(place).as_posix()
+            one = self.versions.get(project)
+            rest = [part for part in command[3:] if part != "--no-build"]
+            rest = rest[: len(rest) - len(self.args)] if self.args else rest
+            number = len(found)
+            for version in self.passed.get(project, ()):
+                if one in (None, version):
+                    program = str(place / self.programs[project, version])
+                    found.append(["dotnet", "test", program, *rest, *(_STOP if stop else [])])
+            for command in found[number:]:  # a name for the report of each
+                command[4] = f"{command[4]}-{len(found)}"
+        return found
+
     def quickly(self, place: Path, command: Sequence[str]) -> list[str]:
         """Without analyzers and the projects that no test needs, with one version of .NET."""
+        command = [part for part in command if LOG not in part]
         if command[1] == "test":
             one = self.versions.get(Path(command[2]).relative_to(place).as_posix())
             return [*command, f"--framework={one}"] if one else [*command]
@@ -233,6 +328,9 @@ class DotNet(Toolchain):
                 )
                 hours, minutes, seconds = (result.get("duration") or "0:0:0").split(":")
                 time = 3600 * float(hours) + 60 * float(minutes) + float(seconds)
+                if project and version and "versions" not in vars(self):
+                    program = os.path.relpath(os.path.realpath(storage), os.path.realpath(place))
+                    self.programs[project, version[1]] = Path(program).as_posix()
                 if project and version and status == "passed" and "versions" not in vars(self):
                     tests = self.passed.setdefault(project, {}).setdefault(version[1], set())
                     tests.add(result.get("testName", ""))
@@ -245,20 +343,19 @@ class DotNet(Toolchain):
             parts.language is CSHARP and nearest(parts.file.path, self.root, "*.csproj") is not None
         )
 
-    def instrument(self, parts: CodePieces, first: int) -> str:
+    def instrument(self, parts: CodePieces, first: int, around: Around = same) -> str:
         self.total = max(self.total, first + len(parts.probes))
-        return insert(
-            parts.file.source,
-            {
-                (p.line, p.column): f"global::ZvProbe.P.H({first + n});"
-                for n, p in enumerate(parts.probes)
-            },
-        )
+        call = "global::ZvProbe.P.H"
+        texts = {(p.line, p.column): f"{call}({first + n});" for n, p in enumerate(parts.probes)}
+        return insert(parts.file.source, around(texts))
+
+    def asks(self, parts: CodePieces) -> str:
+        return "(global::ZvProbe.P.On(%d))"
 
     def helpers(self, files: Iterable[CodePieces]) -> dict[Path, str]:
         folders = {nearest(parts.file.path, self.root, "*.csproj") for parts in files}
-        text = _HELPER.format(total=self.total)
-        found = {folder / "ZavorraProbe.cs": text for folder in folders if folder is not None}
+        text = _HELPER.format(total=self.total, switches=MANY_SWITCHES)
+        found = {folder / PROBE: text for folder in folders if folder is not None}
         names = ("*.csproj", "Directory.Build.props", "Directory.Build.targets")
         return found | lenient(list(found), self.root, names, _STRICT)
 
@@ -306,6 +403,7 @@ def find_tools(root: Path, files: Iterable[Path], args: Sequence[str]) -> list[T
             "--no-restore",
             "-v=q",
             "-clp:ErrorsOnly",
+            f"-flp:logfile={LOG};verbosity=normal",
             *_QUIET,
             *_known(mine),
         )

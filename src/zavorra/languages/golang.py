@@ -14,7 +14,17 @@ from tree_sitter import Node
 
 from zavorra.languages.code import CodePieces
 from zavorra.languages.grammar import GO
-from zavorra.languages.toolchain import ANY, Case, Check, Toolchain, insert, nearest
+from zavorra.languages.toolchain import (
+    ANY,
+    MANY_SWITCHES,
+    Around,
+    Case,
+    Check,
+    Toolchain,
+    insert,
+    nearest,
+    same,
+)
 
 _PROBE = """// Package zvprobe writes down which lines run, and in which test.
 package zvprobe
@@ -40,7 +50,23 @@ var (
 	told    = map[string]bool{{}}
 	file    *os.File
 	here, _ = os.Getwd()
+	folder  = os.Getenv("ZAVORRA_HITS")
+	off     = read()
 )
+
+func read() (off [{switches}]bool) {{
+	for _, number := range strings.Split(os.Getenv("ZAVORRA_OFF"), ",") {{
+		if n, err := strconv.Atoi(number); err == nil {{
+			off[n] = true
+		}}
+	}}
+	return off
+}}
+
+// On says whether a statement is there.
+func On(n int) bool {{
+	return !off[n]
+}}
 
 // Begin is for the first line of each test. What it returns is for the end.
 func Begin(name string) func() {{
@@ -69,6 +95,9 @@ func alone() {{
 
 // Hit says that a line runs.
 func Hit(n int) {{
+	if folder == "" {{
+		return
+	}}
 	id := atomic.LoadUint32(&one)
 	if id != 0 {{
 		if atomic.LoadUint32(&last[n]) != id {{
@@ -121,8 +150,7 @@ func caller() string {{
 
 func tell(n int, name string) {{
 	line := strconv.Itoa(n) + "\\t" + here + "\\t" + name + "\\n"
-	folder := os.Getenv("ZAVORRA_HITS")
-	if told[line] || folder == "" {{
+	if told[line] {{
 		return
 	}}
 	told[line] = true
@@ -145,6 +173,8 @@ class GoTool(Toolchain):
     most: int = 100_000
     named: int = MANY
     compiles: bool = True
+    fails: str = r'^\{.*"Action":"fail","Package":"([^"]+)","Test":"([^"]+)"'
+    unbuilt: str = r"\[(build|setup) failed\]|\"build-fail\""
     total: int = 0  # probes
 
     @cached_property
@@ -222,15 +252,21 @@ class GoTool(Toolchain):
                 texts[row + 1, column] = f'; import "{self._module}"'
         return insert(source, texts)
 
-    def instrument(self, parts: CodePieces, first: int) -> str:
+    def instrument(self, parts: CodePieces, first: int, around: Around = same) -> str:
         self.total = max(self.total, first + len(parts.probes))
-        return self._with_probe(
-            parts.file.source,
-            {(p.line, p.column): f"zvprobe.Hit({first + n});" for n, p in enumerate(parts.probes)},
-        )
+        call = "zvprobe.Hit"
+        texts = {(p.line, p.column): f"{call}({first + n});" for n, p in enumerate(parts.probes)}
+        return self._with_probe(parts.file.source, dict(around(texts)))
+
+    def asks(self, parts: CodePieces) -> str:
+        return "zvprobe.On(%d)"
 
     def helpers(self, files: Iterable[CodePieces]) -> dict[Path, str]:
-        found = {self.directory / "zvprobe/zvprobe.go": _PROBE.format(total=self.total)}
+        found = {
+            self.directory / "zvprobe/zvprobe.go": _PROBE.format(
+                total=self.total, switches=MANY_SWITCHES
+            )
+        }
         for folder in self.packages:
             for path in (self.root / folder).glob("*_test.go"):
                 source = path.read_text("utf-8", "replace")

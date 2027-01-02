@@ -12,12 +12,14 @@ from zavorra.languages.grammar import PHP
 from zavorra.languages.toolchain import (
     INJECT,
     QUIET,
+    Around,
     Case,
     Check,
     Toolchain,
     insert,
     junit,
     nearest,
+    same,
 )
 
 
@@ -68,9 +70,9 @@ class PhpUnit(Toolchain):
     def traces(self, parts: CodePieces) -> bool:
         return parts.language is PHP
 
-    def instrument(self, parts: CodePieces, first: int) -> str:
+    def instrument(self, parts: CodePieces, first: int, around: Around = same) -> str:
         texts = {(p.line, p.column): f"\\zvHit({first + n});" for n, p in enumerate(parts.probes)}
-        return insert(parts.file.source, texts)
+        return insert(parts.file.source, around(texts))
 
     def unit_of(self, place: Path, key: str) -> str | None:
         return key.removeprefix("P\\") or None

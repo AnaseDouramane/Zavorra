@@ -11,6 +11,7 @@ import time
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 
 class Live:
@@ -32,19 +33,24 @@ class Live:
 
     def ask(self, sources: Mapping[Path, str], timeout: float | None) -> Counter[str] | None:
         """The errors with these files in place of those on disk, or None if it is no more."""
+        asked = json.dumps({str(path): source for path, source in sources.items()})
+        answer = self.tell(asked, timeout)
+        return None if answer is None else Counter(answer)
+
+    def tell(self, line: str, timeout: float | None) -> Any:
+        """What it answers to a line, or None if it is no more."""
         with self._lock:
             started = time.monotonic()
-            asked = json.dumps({str(path): source for path, source in sources.items()})
             try:
                 assert self._process.stdin is not None
-                self._process.stdin.write(asked.encode() + b"\n")
+                self._process.stdin.write(line.encode() + b"\n")
                 self._process.stdin.flush()
                 found = json.loads(self._answers.get(timeout=timeout))
             except (OSError, ValueError, queue.Empty):
                 self.close()
                 return None
             self.seconds = time.monotonic() - started
-            return Counter(found)
+            return found
 
     def close(self) -> None:
         self._process.kill()

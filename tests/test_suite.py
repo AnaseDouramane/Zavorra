@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import time
 from dataclasses import dataclass
@@ -9,10 +10,15 @@ from pathlib import Path
 
 import pytest
 
+from zavorra.changes import ChangedFile, Hunk
 from zavorra.languages import suite as module
-from zavorra.languages.suite import Outcome, Suite
+from zavorra.languages.code import CodePieces
+from zavorra.languages.grammar import JAVA
+from zavorra.languages.suite import Outcome, Suite, Switched
+from zavorra.languages.switches import Board
 from zavorra.languages.toolchain import Case, Check, Toolchain
 from zavorra.languages.tools import Command
+from zavorra.languages.workspace import Workspace
 from zavorra.runner import Baseline
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="needs processes as on Unix")
@@ -64,6 +70,10 @@ def test_nothing_stays_in_the_temporary_folder(suite):
     assert not Path(log.strip()).exists()
     suite.close()
     assert not suite._scratch.exists()
+
+
+def named(letters: str) -> frozenset[str]:
+    return frozenset(f"tests > {letter}" for letter in letters)
 
 
 def outcome(*passed: str) -> Outcome:
@@ -130,6 +140,30 @@ def test_a_try_goes_on_when_a_test_that_nobody_asked_for_ends_it(suite, monkeypa
     assert suite.passes({}, frozenset({"tests > b", "tests > c"}))
 
 
+def test_nothing_runs_on_after_a_test_that_fails(suite):
+    (suite.root / "tests").write_text("a failed\nb passed\nc passed\n")
+    tool = Fake(suite.root, suite.root, fails=r"^test ()(\w+) failed")
+    suite.tools = [tool]
+    suite.baseline(look=False)
+    code = (
+        "import sys, time\n"
+        "for line in ('a failed', 'b failed', 'c passed'):\n"
+        "    print('test', line, flush=True); time.sleep(3 if line[0] == 'a' else 50)\n"
+    )
+    tool.commands = lambda *args: [[sys.executable, "-c", code]]
+    started = time.monotonic()
+    assert suite.failing({}, named("bc"), stop=True) == named("bc")
+    assert 3 < time.monotonic() - started < 20  # `a` fails anyway
+    assert suite.reasons() == named("b")
+
+
+def test_a_name_that_two_tests_have_does_not_end_a_run(suite):
+    suite._where = {"one > a": (0, "one"), "two > a": (0, "two"), "one > b": (0, "one")}
+    suite._bad = {"one > c"}
+    assert suite._only(frozenset(suite._where)) == {"a", "b"}
+    assert suite._only(frozenset({"one > a", "one > b", "one > c"})) == {"b", "c"}
+
+
 def test_a_check_finds_what_it_has_kept(suite):
     code = (
         "import pathlib, tempfile; path = pathlib.Path(tempfile.gettempdir(), 'known')\n"
@@ -141,3 +175,122 @@ def test_a_check_finds_what_it_has_kept(suite):
     suite.baseline(look=False)
     outcome = suite._run({}, frozenset({"check"}))
     assert (outcome.passed, outcome.log) == ({"check"}, "known\n")
+
+
+@dataclass(eq=False)
+class Switching(Fake):
+    """Its tests pass or fail as its file `answers` says for the switches that are off."""
+
+    def commands(self, place, report, units, stop, workers):
+        code = (
+            "import os, json\n"
+            "off = os.environ.get('ZAVORRA_OFF', '')\n"
+            "open('asked', 'a').write(off + '\\n')\n"
+            "failing = json.load(open('answers')).get(off, [])\n"
+            "for name in 'abc': print('test', name, 'failed' if name in failing else 'passed')\n"
+        )
+        return [[sys.executable, "-c", code]]
+
+
+SOURCE = """\
+class A { int f(int x) {
+    one(x);
+    two(x);
+    three(x);
+    int y = 1;
+    return x + y;
+} }
+"""
+
+
+@pytest.fixture
+def switching(tmp_path, monkeypatch):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "A.java").write_text(SOURCE)
+    lines = SOURCE.split("\n")
+    file = ChangedFile(root / "A.java", "A.java", lines, "utf-8", [Hunk(1, 7, ())])
+    parts = CodePieces(file, JAVA)
+    tool = Switching(root, root, name="switching")
+    suite = Suite(root, [tool], [parts])
+    suite._where = {f"tests > {name}": (0, f"tests {name}") for name in "abc"}
+    board = Board()
+    board.add(suite._real(file.path), parts)
+    place = Workspace(root, tmp_path / "copy" / "project", suite._encodings, frozenset(), 0)
+    suite._switched = Switched(place, board, {*named("abc")})
+
+    def ask(answers: dict[str, str], *gone: int) -> tuple[frozenset[str] | None, list[str]]:
+        (place.path / "answers").write_text(json.dumps(answers))
+        (place.path / "asked").unlink(missing_ok=True)
+        lines = ["" if n in gone else line for n, line in enumerate(SOURCE.split("\n"), 1)]
+        sources = {file.path: "\n".join(lines)}
+        told = suite._without(suite._switched, sources, named("abc"))
+        asked = place.path / "asked"
+        runs = asked.read_text().splitlines() if asked.exists() else []
+        return None if told is None else named("abc") - told.passed, runs
+
+    yield suite, ask
+    suite.close()
+
+
+def test_a_test_that_fails_with_a_statement_off_needs_it(switching):
+    suite, ask = switching
+    assert ask({"1": "b"}, 2) == (named("b"), ["1"])
+    assert ask({"1,2": "abc"}, 2, 3) == (named("abc"), ["1,2"])
+    assert ask({}, 2) == (None, ["1"])  # nothing says that it can be built without
+    suite.checks = [Check("build", ("true",), True)]
+    assert suite._without(suite._switched, {}, named("abc")) is None
+
+
+def test_when_all_pass_it_is_enough_to_build(switching, monkeypatch):
+    suite, _ = switching
+    suite.checks = [Check("build", ("true",), True)]
+    suite._where["build"] = (0, "")
+    (suite._switched.place.path / "answers").write_text("{}")
+    ran = []
+
+    def run(sources, tests, stop=False, whole=False):
+        ran.append(sorted(tests))
+        return answers.pop(0)
+
+    monkeypatch.setattr(suite, "_run", run)
+    tests = named("abc") | {"build"}
+    path = suite.files[0].file.path
+    gone = {path: SOURCE.replace("    one(x);", "")}
+    answers = [Outcome(passed={"build"}), Outcome(failed={"build"}, built=False)]
+    assert suite.failing(gone, tests, stop=True) == frozenset()
+    assert suite.failing(gone, tests, stop=True) == tests
+    assert ran == [["build"], ["build"]]
+    # A name that goes too cannot be off, and then the tests have to run without it.
+    both = {path: SOURCE.replace("    one(x);", "").replace("    int y = 1;", "")}
+    answers = [Outcome(passed={*tests}), Outcome(passed={*tests})]
+    assert suite.failing(both, tests, stop=True) == frozenset()
+    suite._quick = False  # the run at the end has shown that this is not to be trusted
+    assert suite.failing(gone, tests, stop=True) == frozenset()
+    assert ran[2:] == [sorted(tests)] * 2
+    suite.tools[0].builds_fast = True
+    answers = [Outcome(passed={*tests})]
+    (suite._switched.place.path / "answers").write_text('{"1": "a"}')
+    assert suite.failing(gone, tests, stop=True) == frozenset()
+
+
+def test_what_fails_with_less_off_says_nothing(switching):
+    suite, ask = switching
+    suite._switched.gone = {suite._real(suite.files[0].file.path): {2}}
+    assert ask({"1,2": "a", "1": ""}, 2, 3) == (named("a"), ["1,2", "1"])
+    assert ask({"1,3": "a"}, 2, 4) == (named("a"), ["1,3"])  # that one is known by now
+    suite._switched.fine.clear()
+    assert ask({"1,2": "a", "1": "a"}, 2, 3) == (None, ["1,2", "1"])
+    assert 1 in suite._switched.board.broken
+
+
+def test_nobody_waits_longer_than_a_build_takes(switching):
+    suite, ask = switching
+    switched = suite._switched
+    assert switched.patience == module.PATIENCE and switched.is_worth_it()
+    switched.asked, switched.tried = [(2.0, True)] * 3, [2.5, 2.5]
+    assert switched.patience == 0.5
+    with switched.lock:
+        assert ask({}, 2) == (None, [])
+    switched.asked += [(2.0, False)] * 3
+    assert not switched.is_worth_it() and ask({"1": "a"}, 2) == (None, [])

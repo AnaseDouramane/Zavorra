@@ -6,16 +6,25 @@ import json
 import os
 import re
 import xml.etree.ElementTree as ElementTree
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from zavorra.languages.code import CodePieces
 
+MANY_SWITCHES = 10_000  # the last number, with room for all those of a change
 INJECT = Path(__file__).parent / "inject"
 ANY = "*"  # in place of a test, after the first part of a unit and a space: it can be any
 QUIET = " (no warning)"  # after the name of a test: it has to stay so
+
+
+Texts = Mapping[tuple[int, int], str]  # what to write in a source, by line and byte
+Around = Callable[[Texts], Texts]
+
+
+def same(texts: Texts) -> Texts:
+    return texts
 
 
 @dataclass(frozen=True)
@@ -64,7 +73,11 @@ class Toolchain:
     knows_tests: bool = True  # and not only whether all of them pass
     compiles: bool = False  # running the tests builds them, which can take any time
     starts: str = ""  # what it says when it has built the tests and they run
+    unbuilt: str = ""  # what it says when it could not build all of them
     relaxed: tuple[str, ...] = ()  # to add to what builds the probes: no linter likes them
+    fails: str = ""  # how it says that a test fails, while the others run: (package, and) name
+    hurries: bool = False  # it begins with the tests that may fail
+    builds_fast: bool = False  # see `directly`: no need to do without a build
     seeds: tuple[str, ...] = ()  # what it builds is slow to do again: take it from another copy
 
     def above(self) -> Toolchain | None:
@@ -118,6 +131,42 @@ class Toolchain:
         """
         return [*command]
 
+    def implies(self, check: Check, quick: bool) -> bool:
+        """Whether a check goes well when the tests can run."""
+        return check.implied
+
+    def hear(self, place: Path, command: Sequence[str], log: str, fine: bool) -> str:
+        """Learn from what a command has said. Returns what matters of it."""
+        return log
+
+    def folder(self, place: Path, command: Sequence[str]) -> Path:
+        """Where a command runs in a copy of the project."""
+        return self.where(place)
+
+    # For most tries, without the tool itself: see `zavorra.languages.javac`
+
+    def get_ready(self, place: Path, folder: Path) -> bool:
+        """Whether it knows enough for that, after all the tests have run. `folder`: for files."""
+        return False
+
+    def agrees(self, expected: Mapping[str, Set[str]], found: Mapping[str, Set[str]]) -> bool:
+        """Compare the tests that have passed in each unit, with the tool and without it."""
+        return False
+
+    def build(self, place: Path) -> str | None:
+        """Build what has changed since the last time. Returns what is wrong; None: no idea."""
+        return None
+
+    def directly(
+        self, place: Path, report: Path, units: Sequence[str] | None, stop: bool,
+        first: Sequence[tuple[str, str]],
+    ) -> list[list[str]] | None:  # fmt: skip
+        """In place of `commands`, when what `build` has built is enough.
+
+        `first`: units and tests that may fail, to run before the others if it can (`hurries`).
+        """
+        return None
+
     def read(self, place: Path, report: Path, log: str) -> list[Case]:
         raise NotImplementedError
 
@@ -135,9 +184,16 @@ class Toolchain:
         """Whether it can tell which lines of a file run."""
         return False
 
-    def instrument(self, parts: CodePieces, first: int) -> str:
-        """The source with a call for each probe. The first has the number `first`."""
+    def instrument(self, parts: CodePieces, first: int, around: Around = same) -> str:
+        """The source with a call for each probe. The first has the number `first`.
+
+        `around` adds the switches to what goes at each place: see `zavorra.languages.switches`.
+        """
         raise NotImplementedError
+
+    def asks(self, parts: CodePieces) -> str:
+        """The condition that a switch is on, with `%d` for its number. Nothing: there are none."""
+        return ""
 
     def helpers(self, files: Iterable[CodePieces]) -> dict[Path, str]:
         """Files that those calls need."""
@@ -152,7 +208,7 @@ class Toolchain:
         return key or None
 
 
-def insert(source: str, texts: Mapping[tuple[int, int], str]) -> str:
+def insert(source: str, texts: Texts) -> str:
     """The source with some text at some places, given by line and byte."""
     lines = [line.encode() for line in source.split("\n")]
     for (line, column), text in sorted(texts.items(), reverse=True):

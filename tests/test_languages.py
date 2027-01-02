@@ -15,6 +15,8 @@ from typing import NamedTuple
 import pytest
 
 from zavorra.cli import main
+from zavorra.languages.dotnet import DotNet
+from zavorra.languages.jvm import Maven
 
 
 class Sample(NamedTuple):
@@ -783,7 +785,15 @@ def test_only_the_lines_with_a_mark_go(name, project, capfd, monkeypatch):
 
     arguments = ["--test", "make check"] if name == "make" else []
     temporary = Path(tempfile.mkdtemp())  # with a short name, since sockets go there
+    fast: list[bool] = []
     with monkeypatch.context() as patch:
+        for tool in (Maven, DotNet):  # whether the tries did without them
+
+            def agrees(self, *args, old=tool.agrees):
+                fast.append(old(self, *args))
+                return fast[-1]
+
+            patch.setattr(tool, "agrees", agrees)
         patch.setenv("TMPDIR", str(temporary))
         patch.setattr(tempfile, "tempdir", str(temporary))
         assert main(["--apply", "--json", *arguments]) == 0
@@ -793,6 +803,7 @@ def test_only_the_lines_with_a_mark_go(name, project, capfd, monkeypatch):
     out, err = capfd.readouterr()
     result = json.loads(out)
     assert "could not tell which lines" not in err
+    assert fast == [True] * (name in {"java", "csharp"})
 
     assert _squeeze(project.read(sample.code)) == _squeeze(left)
     assert result["complete"]
