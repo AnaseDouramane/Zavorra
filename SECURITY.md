@@ -26,7 +26,7 @@ Beyond that:
   read. They hold all that the project does, such as an `.env`, and are deleted at the end. After a
   `kill -9` they stay: look for `zavorra-*` and `zv*` there.
 - `node_modules` and `vendor` are linked in the copies. A file there that your tests write to is
-  written in yours too by the first run, as when you run them yourself, and by no other.
+  written in yours too by the first two runs, as when you run them yourself, and by no other.
 - It calls your functions with arguments that no test has. Python code cannot write files, start
   programs or open connections in these calls, nor use those that the test has open. Libraries in C
   could do it without Python knowing. On Linux the kernel refuses them files from version 5.13 on,

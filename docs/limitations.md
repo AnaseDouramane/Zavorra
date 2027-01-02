@@ -22,8 +22,8 @@ anything real, run Zavorra in a container.
   20,000 of JavaScript 12, with one quick test. What is nested thousands of levels deep is named,
   not judged.
 - Large changes work, in more time. With a whole library as the change, on 4 cores: 1,198 lines
-  took 2 minutes and 2,674 lines took 7. Of the 50,104 lines of sqlglot,
-  with `--minutes 8`, it found 425 that can go; there are more that it had no time to find.
+  took 2 minutes and 2,674 lines took 6. Of the 68,552 lines of sqlglot, with `--minutes 8`, it
+  found 369 that can go, all of them code that no test runs: it had no time for more.
 - To tell what a line does, at most 500 of the tests that run it are compared.
 - When you stop it, with Ctrl-C or `--minutes`, you get what was found so far. It has passed
   all the tests like any other result, but there can be more.
