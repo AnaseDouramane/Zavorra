@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import tempfile
 import xml.etree.ElementTree as ElementTree
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
@@ -119,9 +120,18 @@ class DotNet(Toolchain):
 
     def servers(self) -> list[list[str]]:
         """The compiler, which takes longer to start than to compile."""
-        done = subprocess.run(
-            ["dotnet", "--info"], cwd=self.directory, capture_output=True, text=True, check=False
-        )
+        return self._compiler
+
+    def end(self) -> None:
+        Path("/tmp", _PIPE).unlink(missing_ok=True)  # where .NET has its sockets
+
+    @cached_property
+    def _compiler(self) -> list[list[str]]:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            done = subprocess.run(
+                ["dotnet", "--info"], cwd=self.directory, capture_output=True, text=True,
+                check=False, env={**os.environ, "TMPDIR": folder},  # it leaves something there
+            )  # fmt: skip
         found = re.search(r"Base Path:\s*(.*)", done.stdout)
         server = Path(found[1].strip() if found else "", "Roslyn/bincore/VBCSCompiler.dll")
         return [["dotnet", str(server), f"-pipename:{_PIPE}"]] if server.is_file() else []

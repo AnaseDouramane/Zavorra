@@ -84,6 +84,9 @@ class Toolchain:
         """Programs that make the others faster as long as they are there."""
         return []
 
+    def end(self) -> None:
+        """Take away what the servers leave when they are stopped."""
+
     def before(self, place: Path) -> None:
         """Take away what an earlier run has left, such as its reports."""
 

@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from textwrap import dedent
 from typing import NamedTuple
@@ -760,7 +761,7 @@ def _squeeze(text: str) -> list[str]:
 
 
 @pytest.mark.parametrize("name", SAMPLES)
-def test_only_the_lines_with_a_mark_go(name, project, capfd):
+def test_only_the_lines_with_a_mark_go(name, project, capfd, monkeypatch):
     sample = SAMPLES[name]
     missing = any(shutil.which(program) is None for program in sample.programs)
     if missing and "ZAVORRA_ALL" not in os.environ:
@@ -781,7 +782,15 @@ def test_only_the_lines_with_a_mark_go(name, project, capfd):
     project.write(sample.code, whole)
 
     arguments = ["--test", "make check"] if name == "make" else []
-    assert main(["--apply", "--json", *arguments]) == 0
+    temporary = Path(tempfile.mkdtemp())  # with a short name, since sockets go there
+    sockets = set(Path("/tmp").glob("zavorra[0-9]*"))
+    with monkeypatch.context() as patch:
+        patch.setenv("TMPDIR", str(temporary))
+        patch.setattr(tempfile, "tempdir", str(temporary))
+        assert main(["--apply", "--json", *arguments]) == 0
+    assert list(temporary.iterdir()) == []
+    temporary.rmdir()
+    assert set(Path("/tmp").glob("zavorra[0-9]*")) <= sockets
     out, err = capfd.readouterr()
     result = json.loads(out)
     assert "could not tell which lines" not in err

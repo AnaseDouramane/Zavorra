@@ -282,6 +282,8 @@ class Suite:
         self.stop()
         for server in self._servers or ():
             _kill(server)
+        for tool in self.tools:
+            tool.end()
         for live in self._live.values():
             live.close()
         shutil.rmtree(self._temporary, ignore_errors=True)
